@@ -156,7 +156,7 @@ name, a name containing `__` or ending in `_`, an unknown `transport`, no `url` 
 returns 400 and changes nothing.
 
 `start_demo.ps1` frees ports 8003 and 8100 by killing what listens there, so it
-refuses to run where the AVEVA Demo services are installed; pass `-Force` to override.
+refuses to run where the demo services are installed; pass `-Force` to override.
 
 ```json
 [
@@ -366,7 +366,7 @@ answers, and its tools then appear.
 ```
 
 Edit the `$BackendsFile` variable at the top of `install_service.ps1` to point at your
-backends config. The service is installed as `AVEVA Demo McpAggregator` on port 8100.
+backends config. The service is installed as `AVEVA Agent Recon McpAggregator` on port 8100; `-ServicePrefix` changes the prefix, for both `install_service.ps1` and `uninstall_service.ps1`. An install from before #22 is named `AVEVA Demo McpAggregator`: remove it with `.\uninstall_service.ps1 -ServicePrefix "AVEVA Demo"`, then install again.
 
 ## Claude Desktop config
 

@@ -3,13 +3,14 @@
 # Run opcua-mcp separately if you want OPC-UA tools too.
 #
 # It frees ports 8003 and 8100 by killing whatever listens there. On a machine
-# with the AVEVA Demo services (MDDEMO), those are the MQTT MCP server and the
+# with the demo services (MDDEMO), those are the MQTT MCP server and the
 # shared aggregator, so it refuses to run there unless you pass -Force.
+# Either prefix: "AVEVA Demo" is from before #22, "AVEVA Agent Recon" after.
 param([switch]$Force)
 
-$installed = @(Get-Service -Name 'AVEVA Demo McpAggregator', 'AVEVA Demo MqttMCP' -ErrorAction SilentlyContinue)
+$installed = @(Get-Service -Name 'AVEVA * McpAggregator', 'AVEVA * MqttMCP' -ErrorAction SilentlyContinue)
 if ($installed.Count -gt 0 -and -not $Force) {
-    Write-Host "The AVEVA Demo services are installed here:" -ForegroundColor Red
+    Write-Host "The demo services are installed here:" -ForegroundColor Red
     $installed | ForEach-Object { Write-Host "  $($_.Name) ($($_.Status))" -ForegroundColor Red }
     Write-Host "start_demo.ps1 would kill them to free ports 8003 and 8100. It is for a dev machine" -ForegroundColor Red
     Write-Host "without them. Pass -Force to run anyway." -ForegroundColor Red
