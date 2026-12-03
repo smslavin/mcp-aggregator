@@ -24,6 +24,7 @@ pytestmark = pytest.mark.anyio
     ],
 )
 async def test_bind_policy(monkeypatch, host, token, allowed):
+    monkeypatch.delenv("AGGREGATOR_PROFILES_FILE", raising=False)
     monkeypatch.setenv("AGGREGATOR_BIND_HOST", host)
     if token:
         monkeypatch.setenv("AGGREGATOR_AUTH_TOKEN", token)
@@ -31,13 +32,16 @@ async def test_bind_policy(monkeypatch, host, token, allowed):
         monkeypatch.delenv("AGGREGATOR_AUTH_TOKEN", raising=False)
 
     if allowed:
-        assert server.load_network_settings() == (host, token)
+        # Without a profiles file, the one token gets full access, as before #21.
+        assert server.load_network_settings() == (
+            host, {token: server.FULL_ACCESS} if token else None)
     else:
         with pytest.raises(SystemExit):
             server.load_network_settings()
 
 
 async def test_default_bind_is_loopback(monkeypatch):
+    monkeypatch.delenv("AGGREGATOR_PROFILES_FILE", raising=False)
     monkeypatch.delenv("AGGREGATOR_BIND_HOST", raising=False)
     monkeypatch.delenv("AGGREGATOR_AUTH_TOKEN", raising=False)
     assert server.load_network_settings() == ("127.0.0.1", None)
