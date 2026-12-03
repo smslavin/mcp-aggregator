@@ -17,7 +17,8 @@ Serves two transports on the same port:
   GET/POST /mcp  — Streamable HTTP (Claude Desktop, modern MCP clients)
   GET      /sse  — Legacy SSE (older clients, custom chat UIs)
 
-Management API (same token rule as the MCP endpoints, see "Network access" below):
+Management API (same token rule as the MCP endpoints, see "Network access" below;
+with a profiles file, only an admin profile's token):
   GET    /backends         — list backends: status, tool counts, last error
   POST   /backends         — add a backend at runtime
   DELETE /backends/{name}  — remove a backend at runtime
@@ -37,6 +38,12 @@ Network access:
                          "Authorization: Bearer <token>". The aggregator exposes
                          backend write tools with no confirmation step, so it
                          must never be reachable without one.
+  AGGREGATOR_PROFILES_FILE
+                         A file mapping tokens to access profiles: the backends
+                         a client sees, read-only, admin (access.py, #21). Every
+                         request then needs one of its tokens, loopback
+                         included, and AGGREGATOR_AUTH_TOKEN counts only if a
+                         profile names it.
   AGGREGATOR_ALLOWED_ORIGINS
                          Comma-separated browser origins allowed to call the
                          aggregator (e.g. http://localhost:6274 for the MCP
@@ -46,7 +53,6 @@ Network access:
 """
 
 import asyncio
-import hmac
 import ipaddress
 import json
 import logging
@@ -81,6 +87,9 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
+
+import access
+from access import FULL_ACCESS, NO_ACCESS, Profile
 
 load_dotenv()
 
@@ -157,6 +166,9 @@ _registry_lock = asyncio.Lock()
 _states: dict[str, BackendState] = {}  # by backend name
 _shutdown_event = asyncio.Event()
 _backends_path: str = ""  # set in main(), used by reload endpoint
+# The profile of a request that carries none: a stdio client, or (with a
+# profiles file) anything that slipped past authentication. Set in main().
+_fallback_profile: Profile = FULL_ACCESS
 
 
 def _reason(exc: BaseException) -> str:
@@ -796,14 +808,48 @@ def _read_only_mode() -> bool:
     )
 
 
+def _profile(ctx) -> Profile:
+    """The caller's profile, from the HTTP request the MCP message came in on."""
+    request = getattr(ctx, "request", None) if ctx is not None else None
+    return access.profile_of(getattr(request, "scope", None), _fallback_profile)
+
+
+def _refusal(entry: BackendEntry, name: str, profile: Profile) -> str | None:
+    """Why this profile may not see or call the tool, or None."""
+    if not profile.sees(entry.backend_name):
+        return f"Refused: {name} is not available to this client (profile '{profile.name}')."
+    if entry.read_only:
+        return None
+    if _read_only_mode():
+        return (
+            f"Refused: {name} can change the system and this "
+            "aggregator is running read-only (AGGREGATOR_READ_ONLY)."
+        )
+    if profile.read_only:
+        return (
+            f"Refused: {name} can change the system and this client's access "
+            f"is read-only (profile '{profile.name}')."
+        )
+    return None
+
+
+def _refused(text: str) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=text)], isError=True
+    )
+
+
 async def _handle_list_tools(ctx, params) -> types.ListToolsResult:
     if ctx is not None:
         _remember_listener(ctx.session)
-    if _read_only_mode():
-        return types.ListToolsResult(
-            tools=[t for t in _tool_list if _tool_registry[t.name].read_only]
-        )
-    return types.ListToolsResult(tools=list(_tool_list))
+    profile = _profile(ctx)
+    return types.ListToolsResult(
+        tools=[
+            t
+            for t in _tool_list
+            if _refusal(_tool_registry[t.name], t.name, profile) is None
+        ]
+    )
 
 
 async def _handle_call_tool(
@@ -812,26 +858,20 @@ async def _handle_call_tool(
     name = params.name
     arguments = params.arguments or {}
     if name not in _tool_registry:
-        return types.CallToolResult(
-            content=[types.TextContent(type="text", text=f"Unknown tool: {name}")],
-            isError=True,
-        )
-    if _read_only_mode() and not _tool_registry[name].read_only:
-        return types.CallToolResult(
-            content=[
-                types.TextContent(
-                    type="text",
-                    text=f"Refused: {name} can change the system and this "
-                    "aggregator is running read-only (AGGREGATOR_READ_ONLY).",
-                )
-            ],
-            isError=True,
-        )
+        return _refused(f"Unknown tool: {name}")
+    profile = _profile(ctx)
+    refusal = _refusal(_tool_registry[name], name, profile)
+    if refusal:
+        logger.warning("Tool call refused — %s (profile %s)", name, profile.name)
+        return _refused(refusal)
+    logger.info("Tool call — %s (profile %s)", name, profile.name)
     try:
         return await _proxy_call(name, arguments)
     except Exception as e:
         reason = _reason(e)
-        logger.error("Tool call failed — %s: %s", name, reason)
+        logger.error(
+            "Tool call failed — %s (profile %s): %s", name, profile.name, reason
+        )
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=f"Backend error: {reason}")],
             isError=True,
@@ -865,6 +905,30 @@ def build_server() -> Server:
 # ---------------------------------------------------------------------------
 # Management API handlers
 # ---------------------------------------------------------------------------
+
+
+def admin_only(handler):
+    """Refuse a management request unless the caller's profile is admin (#21).
+
+    POST /backends registers an arbitrary backend, so a client's token must
+    never reach it.
+    """
+
+    async def guarded(request: Request) -> Response:
+        profile = access.profile_of(request.scope, _fallback_profile)
+        if not profile.admin:
+            logger.warning(
+                "Management: refused %s %s for profile '%s'",
+                request.method,
+                request.url.path,
+                profile.name,
+            )
+            return JSONResponse(
+                {"error": "the management API needs an admin token"}, status_code=403
+            )
+        return await handler(request)
+
+    return guarded
 
 
 def _iso(ts: float | None) -> str | None:
@@ -1000,36 +1064,25 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def load_network_settings() -> tuple[str, str | None]:
-    """Return (bind_host, token). Exit if an external bind has no token."""
+def load_network_settings() -> tuple[str, dict[str, Profile] | None]:
+    """Return (bind_host, token -> profile, or None for no auth).
+
+    Exit if an external bind has no token, or the profiles file is bad.
+    """
     host = os.environ.get("AGGREGATOR_BIND_HOST", "127.0.0.1").strip()
-    token = os.environ.get("AGGREGATOR_AUTH_TOKEN", "").strip() or None
-    if not _is_loopback(host) and token is None:
+    tokens = access.load_tokens(os.path.dirname(os.path.abspath(__file__)))
+    if not _is_loopback(host) and tokens is None:
         raise SystemExit(
-            f"Refusing to listen on {host} without AGGREGATOR_AUTH_TOKEN. Set a "
-            "token, or unset AGGREGATOR_BIND_HOST to stay on 127.0.0.1."
+            f"Refusing to listen on {host} without AGGREGATOR_AUTH_TOKEN or "
+            "AGGREGATOR_PROFILES_FILE. Set a token, or unset AGGREGATOR_BIND_HOST "
+            "to stay on 127.0.0.1."
         )
-    return host, token
+    return host, tokens
 
 
 def require_bearer_token(app, token: str | None):
-    """ASGI wrapper that rejects HTTP requests without the bearer token."""
-    if token is None:
-        return app
-    expected = f"Bearer {token}".encode()
-
-    async def guarded(scope, receive, send):
-        if scope.get("type") == "http":
-            supplied = next(
-                (v for k, v in scope.get("headers", []) if k == b"authorization"), b""
-            )
-            if not hmac.compare_digest(supplied, expected):
-                response = JSONResponse({"error": "unauthorized"}, status_code=401)
-                await response(scope, receive, send)
-                return
-        await app(scope, receive, send)
-
-    return guarded
+    """ASGI wrapper that rejects HTTP requests without the one bearer token."""
+    return access.authenticate(app, {token: FULL_ACCESS} if token else None)
 
 
 def load_allowed_origins() -> set[str]:
@@ -1148,18 +1201,30 @@ def build_starlette_app(server: Server) -> Starlette:
             Mount("/messages/", app=sse.handle_post_message),
             # Management API — /backends/reload must come before /backends/{name}
             Route(
-                "/backends/reload", endpoint=handle_reload_backends, methods=["POST"]
-            ),
-            Route("/backends/refresh", endpoint=handle_refresh_all, methods=["POST"]),
-            Route(
-                "/backends/{name}/refresh",
-                endpoint=handle_refresh_backend,
+                "/backends/reload",
+                endpoint=admin_only(handle_reload_backends),
                 methods=["POST"],
             ),
             Route(
-                "/backends/{name}", endpoint=handle_remove_backend, methods=["DELETE"]
+                "/backends/refresh",
+                endpoint=admin_only(handle_refresh_all),
+                methods=["POST"],
             ),
-            Route("/backends", endpoint=handle_backends, methods=["GET", "POST"]),
+            Route(
+                "/backends/{name}/refresh",
+                endpoint=admin_only(handle_refresh_backend),
+                methods=["POST"],
+            ),
+            Route(
+                "/backends/{name}",
+                endpoint=admin_only(handle_remove_backend),
+                methods=["DELETE"],
+            ),
+            Route(
+                "/backends",
+                endpoint=admin_only(handle_backends),
+                methods=["GET", "POST"],
+            ),
         ],
     )
     return fix_accept_header
@@ -1171,10 +1236,11 @@ def build_starlette_app(server: Server) -> Starlette:
 
 
 async def main() -> None:
-    global _backends_path
+    global _backends_path, _fallback_profile
 
     # Validate before discovery so a bad config fails fast.
-    bind_host, auth_token = load_network_settings()
+    bind_host, tokens = load_network_settings()
+    profiles = bool(os.environ.get("AGGREGATOR_PROFILES_FILE", "").strip())
 
     backends_file = os.environ.get("BACKENDS_FILE", "backends.json")
     _backends_path = (
@@ -1203,12 +1269,15 @@ async def main() -> None:
     if "--stdio" in sys.argv:
         from mcp.server.stdio import stdio_server
 
+        # The client is the process that started this one: full access.
         logger.info("Starting in stdio mode")
         async with stdio_server() as (read, write):
             await server.run(read, write, server.create_initialization_options())
     else:
+        if profiles:
+            _fallback_profile = NO_ACCESS
         app = refuse_browser_requests(
-            require_bearer_token(build_starlette_app(server), auth_token),
+            access.authenticate(build_starlette_app(server), tokens),
             bind_host,
             load_allowed_origins(),
         )
@@ -1219,7 +1288,7 @@ async def main() -> None:
             "Starting aggregator on %s:%d (auth %s)",
             bind_host,
             port,
-            "on" if auth_token else "off",
+            "off" if tokens is None else ("profiles" if profiles else "on"),
         )
         await userver.serve()
 

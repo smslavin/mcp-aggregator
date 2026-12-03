@@ -271,6 +271,48 @@ graccess-mcp's `chat_ui\.env`).
 Generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 Open port 8100 in the firewall only when remote clients need it.
 
+Plain HTTP sends the token in the clear. That is acceptable on a closed network,
+such as a corporate VPN; for a client outside one, put HTTPS in front of the
+aggregator (a reverse proxy) rather than opening port 8100.
+
+## Access profiles
+
+One token gives full access: every backend's tools, write tools included, and the
+management API. To let another client in with less, such as a pre-sales Claude
+Desktop that should only read, give each client its own token and profile (#21).
+Point `AGGREGATOR_PROFILES_FILE` at a file like `profiles.example.json`:
+
+```json
+{
+  "profiles": {
+    "site":     { "token_env": "AGGREGATOR_AUTH_TOKEN", "backends": "*", "admin": true },
+    "presales": { "token_env": "AGG_TOKEN_PRESALES", "backends": ["mes", "graccess"], "read_only": true },
+    "docs":     { "token_env": "AGG_TOKEN_DOCS", "backends": ["docs"], "read_only": true }
+  }
+}
+```
+
+- **The file holds no tokens.** Each profile names the environment variable that
+  holds its token (in `.env` or the service environment), so the file can be
+  committed or copied between machines. A profile whose variable is unset is left
+  out with a warning; two profiles may not share a token.
+- **`backends`** is `"*"` or a list of backend names. A client sees only those
+  backends' tools, and a call to any other is refused.
+- **`read_only`** hides and refuses every tool not annotated `readOnlyHint=true`, as
+  `AGGREGATOR_READ_ONLY` does for everyone. `AGGREGATOR_READ_ONLY` still applies on
+  top of every profile.
+- **`admin`** opens the management API (`/backends` and its routes). Without it a
+  request there gets `403`: `POST /backends` registers an arbitrary backend.
+- **Every request needs a token** once the file is set, from localhost too. Keep the
+  site's profile on `AGGREGATOR_AUTH_TOKEN` so the site and the installers' tool
+  refresh go on sending the token they already have.
+- **A session belongs to its token.** A Streamable HTTP or SSE session opened with
+  one token is refused (`403`) for a request with another.
+- **The log names the profile** on every tool call.
+
+Without `AGGREGATOR_PROFILES_FILE` nothing changes: `AGGREGATOR_AUTH_TOKEN`, if set,
+is the one full-access token.
+
 ## Tool safety annotations and read-only mode
 
 The aggregator forwards each backend tool's MCP annotations (`readOnlyHint`,
@@ -287,7 +329,8 @@ through the aggregator (the chat UI included) become read-only as well.
 ## Management API
 
 The aggregator exposes a runtime management API for adding and removing backends
-without restarting. It follows the same token rule as the MCP endpoints.
+without restarting. It follows the same token rule as the MCP endpoints; with
+access profiles, only an `admin` profile's token.
 `POST /backends` lets a caller register an arbitrary backend, so keep the token
 secret and the port closed where it isn't needed. It only takes `sse` and
 `streamable_http` backends, with `Content-Type: application/json`. A `stdio` backend
@@ -398,6 +441,11 @@ Add to `%APPDATA%\Claude\claude_desktop_config.json`:
 The header value goes through `env` because Claude Desktop on Windows mangles
 spaces inside `args`. Drop the `--header` pair and `env` when the aggregator has
 no token (localhost only).
+
+With [access profiles](#access-profiles), give each Claude Desktop user the token of
+the profile they should have, such as the `presales` one, never the site's: Claude
+Desktop has no confirmation step before a tool call. Its tool list then holds only
+that profile's tools.
 
 Replace `<aggregator-host>` with the IP or hostname of the machine running the aggregator
 (e.g. `192.168.80.134`). Use `localhost` if Claude Desktop and the aggregator are on the

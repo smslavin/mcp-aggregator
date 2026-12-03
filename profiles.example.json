@@ -1,0 +1,7 @@
+{
+  "profiles": {
+    "site":     { "token_env": "AGGREGATOR_AUTH_TOKEN", "backends": "*", "admin": true },
+    "presales": { "token_env": "AGG_TOKEN_PRESALES", "backends": ["mes", "graccess"], "read_only": true },
+    "docs":     { "token_env": "AGG_TOKEN_DOCS", "backends": ["docs"], "read_only": true }
+  }
+}
