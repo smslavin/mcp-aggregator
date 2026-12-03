@@ -31,17 +31,28 @@ FIXTURE = Path(__file__).parent / "fixtures" / "annotated_mock_backend.py"
 
 
 def _backend(name: str) -> dict:
-    return {"name": name, "transport": "stdio", "command": sys.executable, "args": [str(FIXTURE)]}
+    return {
+        "name": name,
+        "transport": "stdio",
+        "command": sys.executable,
+        "args": [str(FIXTURE)],
+    }
 
 
 SITE = Profile("site", None, read_only=False, admin=True)
 PRESALES = Profile("presales", frozenset({"mes"}), read_only=True)
 TOKENS = {"site-token": SITE, "presales-token": PRESALES}
 
-FILE = {"profiles": {
-    "site": {"token_env": "T_SITE", "backends": "*", "admin": True},
-    "presales": {"token_env": "T_PRESALES", "backends": ["mes", "graccess"], "read_only": True},
-}}
+FILE = {
+    "profiles": {
+        "site": {"token_env": "T_SITE", "backends": "*", "admin": True},
+        "presales": {
+            "token_env": "T_PRESALES",
+            "backends": ["mes", "graccess"],
+            "read_only": True,
+        },
+    }
+}
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +68,9 @@ async def test_tokens_come_from_the_variables_the_file_names():
     tokens = access.parse_profiles(FILE, {"T_SITE": "aaa", "T_PRESALES": " bbb "})
     assert tokens == {
         "aaa": Profile("site", None, read_only=False, admin=True),
-        "bbb": Profile("presales", frozenset({"mes", "graccess"}), read_only=True, admin=False),
+        "bbb": Profile(
+            "presales", frozenset({"mes", "graccess"}), read_only=True, admin=False
+        ),
     }
 
 
@@ -67,16 +80,34 @@ async def test_a_profile_without_its_token_is_left_out(caplog):
     assert "Profile 'presales' has no token" in caplog.text
 
 
-@pytest.mark.parametrize("data, error", [
-    ({}, 'a "profiles" object'),
-    ({"profiles": {"x": {"backends": "*"}}}, "token_env must name"),
-    ({"profiles": {"x": {"token_env": "T_SITE", "readonly": True}}}, "unknown key(s) readonly"),
-    ({"profiles": {"x": {"token_env": "T_SITE", "backends": "mes"}}}, 'backends must be "*" or a list'),
-    ({"profiles": {"x": {"token_env": "T_SITE", "backends": ["mes", ""]}}}, 'backends must be "*" or a list'),
-    ({"profiles": {"x": {"token_env": "T_SITE", "admin": "yes"}}}, "admin must be true or false"),
-    ({"profiles": {"x": {"token_env": "T_NONE"}}}, "no profile has a token"),
-    ({"profiles": {"a": {"token_env": "T_SITE"}, "b": {"token_env": "T_SAME"}}}, "same token"),
-])
+@pytest.mark.parametrize(
+    "data, error",
+    [
+        ({}, 'a "profiles" object'),
+        ({"profiles": {"x": {"backends": "*"}}}, "token_env must name"),
+        (
+            {"profiles": {"x": {"token_env": "T_SITE", "readonly": True}}},
+            "unknown key(s) readonly",
+        ),
+        (
+            {"profiles": {"x": {"token_env": "T_SITE", "backends": "mes"}}},
+            'backends must be "*" or a list',
+        ),
+        (
+            {"profiles": {"x": {"token_env": "T_SITE", "backends": ["mes", ""]}}},
+            'backends must be "*" or a list',
+        ),
+        (
+            {"profiles": {"x": {"token_env": "T_SITE", "admin": "yes"}}},
+            "admin must be true or false",
+        ),
+        ({"profiles": {"x": {"token_env": "T_NONE"}}}, "no profile has a token"),
+        (
+            {"profiles": {"a": {"token_env": "T_SITE"}, "b": {"token_env": "T_SAME"}}},
+            "same token",
+        ),
+    ],
+)
 async def test_a_bad_file_is_refused(data, error):
     with pytest.raises(ValueError) as e:
         access.parse_profiles(data, {"T_SITE": "aaa", "T_SAME": "aaa"})
@@ -85,13 +116,18 @@ async def test_a_bad_file_is_refused(data, error):
 
 async def test_without_a_profiles_file_nothing_changes():
     assert access.load_tokens(".", {}) is None
-    assert access.load_tokens(".", {"AGGREGATOR_AUTH_TOKEN": "s3cret"}) == {"s3cret": FULL_ACCESS}
+    assert access.load_tokens(".", {"AGGREGATOR_AUTH_TOKEN": "s3cret"}) == {
+        "s3cret": FULL_ACCESS
+    }
 
 
 async def test_the_file_is_read_relative_to_the_aggregator(tmp_path):
     (tmp_path / "profiles.json").write_text(json.dumps(FILE))
-    env = {"AGGREGATOR_PROFILES_FILE": "profiles.json", "T_SITE": "aaa",
-           "AGGREGATOR_AUTH_TOKEN": "ignored unless a profile names it"}
+    env = {
+        "AGGREGATOR_PROFILES_FILE": "profiles.json",
+        "T_SITE": "aaa",
+        "AGGREGATOR_AUTH_TOKEN": "ignored unless a profile names it",
+    }
     assert list(access.load_tokens(str(tmp_path), env)) == ["aaa"]
 
 
@@ -101,7 +137,9 @@ async def test_a_bad_file_stops_the_aggregator(tmp_path):
         access.load_tokens(str(tmp_path), {"AGGREGATOR_PROFILES_FILE": "profiles.json"})
 
 
-async def test_an_external_bind_with_only_a_profiles_file_is_allowed(monkeypatch, tmp_path):
+async def test_an_external_bind_with_only_a_profiles_file_is_allowed(
+    monkeypatch, tmp_path
+):
     (tmp_path / "p.json").write_text(json.dumps(FILE))
     monkeypatch.setenv("AGGREGATOR_BIND_HOST", "10.1.2.3")
     monkeypatch.delenv("AGGREGATOR_AUTH_TOKEN", raising=False)
@@ -139,18 +177,25 @@ async def two_backends(monkeypatch):
 async def test_a_profile_sees_only_its_backends_read_only_tools(two_backends):
     assert await _names(PRESALES) == {"mes__read_value"}
     assert await _names(SITE) == {
-        f"{b}__{t}" for b in ("mes", "galaxy") for t in ("read_value", "delete_thing", "unlabelled")}
+        f"{b}__{t}"
+        for b in ("mes", "galaxy")
+        for t in ("read_value", "delete_thing", "unlabelled")
+    }
 
 
 async def test_a_call_outside_the_profile_is_refused(two_backends, caplog):
     assert await _call(PRESALES, "mes__read_value") == (False, "value of x")
     assert await _call(PRESALES, "galaxy__read_value") == (
-        True, "Refused: galaxy__read_value is not available to this client (profile 'presales').")
+        True,
+        "Refused: galaxy__read_value is not available to this client (profile 'presales').",
+    )
     # Unannotated tools count as writes.
     for tool in ("mes__delete_thing", "mes__unlabelled"):
         assert await _call(PRESALES, tool) == (
-            True, f"Refused: {tool} can change the system and this client's access "
-                  "is read-only (profile 'presales').")
+            True,
+            f"Refused: {tool} can change the system and this client's access "
+            "is read-only (profile 'presales').",
+        )
     assert "Tool call refused — mes__delete_thing (profile presales)" in caplog.text
 
 
@@ -159,7 +204,9 @@ async def test_the_site_profile_keeps_full_access(two_backends, caplog):
     assert "Tool call — galaxy__delete_thing (profile site)" in caplog.text
 
 
-async def test_aggregator_read_only_applies_on_top_of_every_profile(two_backends, monkeypatch):
+async def test_aggregator_read_only_applies_on_top_of_every_profile(
+    two_backends, monkeypatch
+):
     monkeypatch.setenv("AGGREGATOR_READ_ONLY", "1")
     assert await _names(SITE) == {"mes__read_value", "galaxy__read_value"}
     error, text = await _call(SITE, "mes__delete_thing")
@@ -191,35 +238,64 @@ def _management():
     async def ok(request):
         return PlainTextResponse("ok")
 
-    return Starlette(routes=[
-        Route("/backends", agg.admin_only(ok), methods=["GET", "POST"]),
-        Route("/backends/{name}/refresh", agg.admin_only(ok), methods=["POST"]),
-    ])
+    return Starlette(
+        routes=[
+            Route("/backends", agg.admin_only(ok), methods=["GET", "POST"]),
+            Route("/backends/{name}/refresh", agg.admin_only(ok), methods=["POST"]),
+        ]
+    )
 
 
-@pytest.mark.parametrize("token, status", [
-    ("site-token", 200), ("presales-token", 403), ("wrong", 401), (None, 401)])
+@pytest.mark.parametrize(
+    "token, status",
+    [("site-token", 200), ("presales-token", 403), ("wrong", 401), (None, 401)],
+)
 async def test_the_management_api_needs_an_admin_token(token, status):
     client = _client(_management())
     assert client.get("/backends", headers=_auth(token)).status_code == status
     assert client.post("/backends", headers=_auth(token)).status_code == status
-    assert client.post("/backends/mes/refresh", headers=_auth(token)).status_code == status
+    assert (
+        client.post("/backends/mes/refresh", headers=_auth(token)).status_code == status
+    )
 
 
 async def test_every_management_route_is_admin_only():
     app = agg.build_starlette_app(agg.build_server())
     with TestClient(access.authenticate(app, TOKENS)) as client:
-        for method, path in [("GET", "/backends"), ("POST", "/backends"), ("POST", "/backends/reload"),
-                             ("POST", "/backends/refresh"), ("POST", "/backends/x/refresh"),
-                             ("DELETE", "/backends/x")]:
-            assert client.request(method, path, headers=_auth("presales-token")).status_code == 403, path
+        for method, path in [
+            ("GET", "/backends"),
+            ("POST", "/backends"),
+            ("POST", "/backends/reload"),
+            ("POST", "/backends/refresh"),
+            ("POST", "/backends/x/refresh"),
+            ("DELETE", "/backends/x"),
+        ]:
+            assert (
+                client.request(
+                    method, path, headers=_auth("presales-token")
+                ).status_code
+                == 403
+            ), path
 
 
 async def test_the_bearer_scheme_is_case_insensitive_and_needs_the_whole_token():
     client = _client(_management())
-    assert client.get("/backends", headers={"Authorization": "bearer site-token"}).status_code == 200
-    assert client.get("/backends", headers={"Authorization": "Bearer site-toke"}).status_code == 401
-    assert client.get("/backends", headers={"Authorization": "site-token"}).status_code == 401
+    assert (
+        client.get(
+            "/backends", headers={"Authorization": "bearer site-token"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            "/backends", headers={"Authorization": "Bearer site-toke"}
+        ).status_code
+        == 401
+    )
+    assert (
+        client.get("/backends", headers={"Authorization": "site-token"}).status_code
+        == 401
+    )
 
 
 def _session_app():
@@ -240,8 +316,13 @@ def _session_app():
     async def messages(request):
         return PlainTextResponse("accepted")
 
-    return Starlette(routes=[Route("/mcp", mcp, methods=["GET", "POST"]), Route("/sse", sse),
-                             Route("/messages/", messages, methods=["POST"])])
+    return Starlette(
+        routes=[
+            Route("/mcp", mcp, methods=["GET", "POST"]),
+            Route("/sse", sse),
+            Route("/messages/", messages, methods=["POST"]),
+        ]
+    )
 
 
 async def test_a_streamable_http_session_stays_with_its_token():
@@ -249,8 +330,13 @@ async def test_a_streamable_http_session_stays_with_its_token():
     assert client.post("/mcp", headers=_auth("presales-token")).status_code == 200
     later = {"mcp-session-id": "s-1"}
     # Bound when the server named it, before its owner sent anything on it.
-    assert client.post("/mcp", headers={**later, **_auth("site-token")}).status_code == 403
-    assert client.post("/mcp", headers={**later, **_auth("presales-token")}).status_code == 200
+    assert (
+        client.post("/mcp", headers={**later, **_auth("site-token")}).status_code == 403
+    )
+    assert (
+        client.post("/mcp", headers={**later, **_auth("presales-token")}).status_code
+        == 200
+    )
 
 
 async def test_an_sse_session_stays_with_its_token():
@@ -266,14 +352,25 @@ async def test_only_the_sse_endpoint_event_names_a_session():
     client = _client(_session_app())
     assert client.get("/sse", headers=_auth("presales-token")).status_code == 200
     # def456 came in a later event: it is nobody's session yet.
-    assert client.post("/messages/?session_id=def456", headers=_auth("site-token")).status_code == 200
+    assert (
+        client.post(
+            "/messages/?session_id=def456", headers=_auth("site-token")
+        ).status_code
+        == 200
+    )
 
 
 async def test_a_session_the_aggregator_didnt_see_named_is_bound_on_first_use():
     client = _client(_session_app())
     headers = {"mcp-session-id": "s-unseen"}
-    assert client.post("/mcp", headers={**headers, **_auth("site-token")}).status_code == 200
-    assert client.post("/mcp", headers={**headers, **_auth("presales-token")}).status_code == 403
+    assert (
+        client.post("/mcp", headers={**headers, **_auth("site-token")}).status_code
+        == 200
+    )
+    assert (
+        client.post("/mcp", headers={**headers, **_auth("presales-token")}).status_code
+        == 403
+    )
 
 
 async def test_the_session_table_is_bounded(monkeypatch):
@@ -298,7 +395,9 @@ async def running(two_backends, monkeypatch):
     monkeypatch.setattr(agg, "_fallback_profile", NO_ACCESS)
     port = _free_port()
     app = access.authenticate(agg.build_starlette_app(agg.build_server()), TOKENS)
-    userver = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    userver = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    )
     task = asyncio.create_task(userver.serve())
     with anyio.fail_after(10):
         while not userver.started:
@@ -310,7 +409,10 @@ async def running(two_backends, monkeypatch):
 
 async def _streamable_tools(base, token):
     async with httpx2.AsyncClient(headers=_auth(token), timeout=10) as http:
-        async with streamable_http_client(f"{base}/mcp", http_client=http) as (read, write):
+        async with streamable_http_client(f"{base}/mcp", http_client=http) as (
+            read,
+            write,
+        ):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 names = {t.name for t in (await session.list_tools()).tools}
@@ -319,7 +421,10 @@ async def _streamable_tools(base, token):
 
 
 async def _sse_tools(base, token):
-    async with sse_client(f"{base}/sse", headers=_auth(token), timeout=10) as (read, write):
+    async with sse_client(f"{base}/sse", headers=_auth(token), timeout=10) as (
+        read,
+        write,
+    ):
         async with ClientSession(read, write) as session:
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
@@ -332,6 +437,9 @@ async def test_each_transport_carries_the_callers_profile(running, connect_with)
     # The profile reaches the tool handlers through the MCP request context
     # on both transports; a gap there would show as no tools (the fallback).
     with anyio.fail_after(30):
-        assert await connect_with(running, "presales-token") == ({"mes__read_value"}, True)
+        assert await connect_with(running, "presales-token") == (
+            {"mes__read_value"},
+            True,
+        )
         names, refused = await connect_with(running, "site-token")
     assert len(names) == 6 and not refused

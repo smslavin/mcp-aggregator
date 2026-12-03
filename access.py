@@ -61,17 +61,23 @@ def _profile(name, entry) -> tuple[str, Profile]:
         raise ValueError(f"profile {name!r} must be an object")
     unknown = set(entry) - _KEYS
     if unknown:
-        raise ValueError(f"profile {name!r}: unknown key(s) {', '.join(sorted(unknown))}")
+        raise ValueError(
+            f"profile {name!r}: unknown key(s) {', '.join(sorted(unknown))}"
+        )
     token_env = entry.get("token_env")
     if not isinstance(token_env, str) or not token_env.strip():
-        raise ValueError(f"profile {name!r}: token_env must name an environment variable")
+        raise ValueError(
+            f"profile {name!r}: token_env must name an environment variable"
+        )
     backends = entry.get("backends", "*")
     if backends == "*":
         allowed = None
     elif isinstance(backends, list) and all(isinstance(b, str) and b for b in backends):
         allowed = frozenset(backends)
     else:
-        raise ValueError(f'profile {name!r}: backends must be "*" or a list of backend names')
+        raise ValueError(
+            f'profile {name!r}: backends must be "*" or a list of backend names'
+        )
     flags = {}
     for key in ("read_only", "admin"):
         value = entry.get(key, False)
@@ -95,13 +101,21 @@ def parse_profiles(data, environ=os.environ) -> dict[str, Profile]:
         token_env, profile = _profile(name, entry)
         token = environ.get(token_env, "").strip()
         if not token:
-            logger.warning("Profile '%s' has no token (%s is unset): nobody can use it", name, token_env)
+            logger.warning(
+                "Profile '%s' has no token (%s is unset): nobody can use it",
+                name,
+                token_env,
+            )
             continue
         if token in tokens:
-            raise ValueError(f"profiles {tokens[token].name!r} and {name!r} have the same token")
+            raise ValueError(
+                f"profiles {tokens[token].name!r} and {name!r} have the same token"
+            )
         tokens[token] = profile
     if not tokens:
-        raise ValueError("no profile has a token: set the environment variables its token_env names")
+        raise ValueError(
+            "no profile has a token: set the environment variables its token_env names"
+        )
     return tokens
 
 
@@ -125,9 +139,11 @@ def load_tokens(base_dir: str, environ=os.environ) -> dict[str, Profile] | None:
         raise SystemExit(f"{path}: {e}") from None
     for token, p in tokens.items():
         logger.info(
-            "Profile '%s': backends %s, %s%s", p.name,
+            "Profile '%s': backends %s, %s%s",
+            p.name,
             "all" if p.backends is None else ", ".join(sorted(p.backends)) or "none",
-            "read-only" if p.read_only else "read-write", ", admin" if p.admin else "",
+            "read-only" if p.read_only else "read-write",
+            ", admin" if p.admin else "",
         )
     return tokens
 
@@ -167,11 +183,15 @@ def _session_of(scope) -> str | None:
 
 
 def _bearer(scope) -> bytes:
-    supplied = next((v for k, v in scope.get("headers", []) if k == b"authorization"), b"")
+    supplied = next(
+        (v for k, v in scope.get("headers", []) if k == b"authorization"), b""
+    )
     return supplied[7:] if supplied[:7].lower() == b"bearer " else b""
 
 
-def authenticate(app, tokens: dict[str, Profile] | None, unauthenticated: Profile = FULL_ACCESS):
+def authenticate(
+    app, tokens: dict[str, Profile] | None, unauthenticated: Profile = FULL_ACCESS
+):
     """ASGI wrapper: resolve the caller's token to a Profile, or answer 401.
 
     The profile goes into the scope under SCOPE_KEY, for the tool handlers
@@ -197,14 +217,21 @@ def authenticate(app, tokens: dict[str, Profile] | None, unauthenticated: Profil
             return
         profile = resolve(scope)
         if profile is None:
-            await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
+            await JSONResponse({"error": "unauthorized"}, status_code=401)(
+                scope, receive, send
+            )
             return
         session = _session_of(scope)
         if session is not None and not _bind(session, profile):
-            logger.warning("Refused %s %s: session belongs to another profile than '%s'",
-                           scope.get("method"), scope.get("path"), profile.name)
-            await JSONResponse({"error": "session belongs to another client"}, status_code=403)(
-                scope, receive, send)
+            logger.warning(
+                "Refused %s %s: session belongs to another profile than '%s'",
+                scope.get("method"),
+                scope.get("path"),
+                profile.name,
+            )
+            await JSONResponse(
+                {"error": "session belongs to another client"}, status_code=403
+            )(scope, receive, send)
             return
 
         sse_named = False
@@ -219,7 +246,11 @@ def authenticate(app, tokens: dict[str, Profile] | None, unauthenticated: Profil
                 for k, v in message.get("headers", []):
                     if k.lower() == b"mcp-session-id":
                         _bind(v.decode("latin-1"), profile)
-            elif message["type"] == "http.response.body" and scope.get("path") == "/sse" and not sse_named:
+            elif (
+                message["type"] == "http.response.body"
+                and scope.get("path") == "/sse"
+                and not sse_named
+            ):
                 match = _SSE_SESSION.search(message.get("body", b""))
                 if match:
                     sse_named = True

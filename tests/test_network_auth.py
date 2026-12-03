@@ -34,7 +34,9 @@ async def test_bind_policy(monkeypatch, host, token, allowed):
     if allowed:
         # Without a profiles file, the one token gets full access, as before #21.
         assert server.load_network_settings() == (
-            host, {token: server.FULL_ACCESS} if token else None)
+            host,
+            {token: server.FULL_ACCESS} if token else None,
+        )
     else:
         with pytest.raises(SystemExit):
             server.load_network_settings()

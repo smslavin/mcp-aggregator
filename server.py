@@ -821,16 +821,22 @@ def _refusal(entry: BackendEntry, name: str, profile: Profile) -> str | None:
     if entry.read_only:
         return None
     if _read_only_mode():
-        return (f"Refused: {name} can change the system and this "
-                "aggregator is running read-only (AGGREGATOR_READ_ONLY).")
+        return (
+            f"Refused: {name} can change the system and this "
+            "aggregator is running read-only (AGGREGATOR_READ_ONLY)."
+        )
     if profile.read_only:
-        return (f"Refused: {name} can change the system and this client's access "
-                f"is read-only (profile '{profile.name}').")
+        return (
+            f"Refused: {name} can change the system and this client's access "
+            f"is read-only (profile '{profile.name}')."
+        )
     return None
 
 
 def _refused(text: str) -> types.CallToolResult:
-    return types.CallToolResult(content=[types.TextContent(type="text", text=text)], isError=True)
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=text)], isError=True
+    )
 
 
 async def _handle_list_tools(ctx, params) -> types.ListToolsResult:
@@ -838,7 +844,11 @@ async def _handle_list_tools(ctx, params) -> types.ListToolsResult:
         _remember_listener(ctx.session)
     profile = _profile(ctx)
     return types.ListToolsResult(
-        tools=[t for t in _tool_list if _refusal(_tool_registry[t.name], t.name, profile) is None]
+        tools=[
+            t
+            for t in _tool_list
+            if _refusal(_tool_registry[t.name], t.name, profile) is None
+        ]
     )
 
 
@@ -859,7 +869,9 @@ async def _handle_call_tool(
         return await _proxy_call(name, arguments)
     except Exception as e:
         reason = _reason(e)
-        logger.error("Tool call failed — %s (profile %s): %s", name, profile.name, reason)
+        logger.error(
+            "Tool call failed — %s (profile %s): %s", name, profile.name, reason
+        )
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=f"Backend error: {reason}")],
             isError=True,
@@ -905,9 +917,15 @@ def admin_only(handler):
     async def guarded(request: Request) -> Response:
         profile = access.profile_of(request.scope, _fallback_profile)
         if not profile.admin:
-            logger.warning("Management: refused %s %s for profile '%s'",
-                           request.method, request.url.path, profile.name)
-            return JSONResponse({"error": "the management API needs an admin token"}, status_code=403)
+            logger.warning(
+                "Management: refused %s %s for profile '%s'",
+                request.method,
+                request.url.path,
+                profile.name,
+            )
+            return JSONResponse(
+                {"error": "the management API needs an admin token"}, status_code=403
+            )
         return await handler(request)
 
     return guarded
@@ -1183,18 +1201,30 @@ def build_starlette_app(server: Server) -> Starlette:
             Mount("/messages/", app=sse.handle_post_message),
             # Management API — /backends/reload must come before /backends/{name}
             Route(
-                "/backends/reload", endpoint=admin_only(handle_reload_backends), methods=["POST"]
+                "/backends/reload",
+                endpoint=admin_only(handle_reload_backends),
+                methods=["POST"],
             ),
-            Route("/backends/refresh", endpoint=admin_only(handle_refresh_all), methods=["POST"]),
+            Route(
+                "/backends/refresh",
+                endpoint=admin_only(handle_refresh_all),
+                methods=["POST"],
+            ),
             Route(
                 "/backends/{name}/refresh",
                 endpoint=admin_only(handle_refresh_backend),
                 methods=["POST"],
             ),
             Route(
-                "/backends/{name}", endpoint=admin_only(handle_remove_backend), methods=["DELETE"]
+                "/backends/{name}",
+                endpoint=admin_only(handle_remove_backend),
+                methods=["DELETE"],
             ),
-            Route("/backends", endpoint=admin_only(handle_backends), methods=["GET", "POST"]),
+            Route(
+                "/backends",
+                endpoint=admin_only(handle_backends),
+                methods=["GET", "POST"],
+            ),
         ],
     )
     return fix_accept_header
