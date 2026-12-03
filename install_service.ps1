@@ -4,7 +4,7 @@
     Install the MCP Aggregator as a Windows service via NSSM.
 
 .DESCRIPTION
-    Installs one service: AVEVA Demo McpAggregator (port 8100).
+    Installs one service: <ServicePrefix> McpAggregator (port 8100).
     NSSM must be on PATH (https://nssm.cc/download). Run as Administrator.
 
     The aggregator discovers tools from its backend MCP servers at startup,
@@ -12,10 +12,16 @@
     service. A dependency would make stopping any one backend's service stop
     the aggregator, and with it every product's tools.
 
+.PARAMETER ServicePrefix
+    The service name's prefix. Default: "AVEVA Agent Recon". An install from
+    before #22 used "AVEVA Demo": remove it with
+    .\uninstall_service.ps1 -ServicePrefix "AVEVA Demo" first.
+
 .EXAMPLE
     # Edit the Configuration block below, then:
     .\install_service.ps1
 #>
+param([string]$ServicePrefix = "AVEVA Agent Recon")
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -47,7 +53,7 @@ if (-not (Test-Path $backendsPath)) {
 $LogDir = Join-Path $Root "logs"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
-$svcName = "AVEVA Demo McpAggregator"
+$svcName = "$ServicePrefix McpAggregator"
 $exe     = Join-Path $Root ".venv\Scripts\python.exe"
 
 Write-Host "Installing $svcName ..." -ForegroundColor Cyan
