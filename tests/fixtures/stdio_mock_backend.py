@@ -26,5 +26,13 @@ def call_count() -> int:
 call_count.calls = 0
 
 
+@mcp.tool()
+def crash() -> str:
+    """End the process mid-call, as a backend that crashes does (mcp-aggregator#33)."""
+    import os
+
+    os._exit(1)
+
+
 if __name__ == "__main__":
     mcp.run("stdio")
