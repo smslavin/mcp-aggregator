@@ -14,8 +14,8 @@
 
 .PARAMETER ServicePrefix
     The service name's prefix. Default: "AVEVA Agent Recon". An install from
-    before #22 used "AVEVA Demo": remove it with
-    .\uninstall_service.ps1 -ServicePrefix "AVEVA Demo" first.
+    before #22 used "AVEVA Demo": the script refuses while it is there, and
+    gives the command that removes it.
 
 .EXAMPLE
     # Edit the Configuration block below, then:
@@ -38,6 +38,21 @@ if (-not (Get-Command nssm -ErrorAction SilentlyContinue)) {
     Write-Error "nssm not found on PATH. Download from https://nssm.cc/download and add to PATH."
 }
 
+$svcName = "$ServicePrefix McpAggregator"
+
+# Another aggregator, such as one installed before the rename to "AVEVA Agent
+# Recon", would keep the port: the new one would restart every 60 s, and after
+# a reboot whichever started first would win (#29).
+. (Join-Path $Root "scripts\ServiceConflicts.ps1")
+$problems = @(Get-ServiceConflicts @{ $svcName = [int]$Port } -ServicePrefix $ServicePrefix `
+    -PortHint "Stop it, or change `$Port in this script." `
+    -Uninstall @{ "*" = '.\uninstall_service.ps1 -ServicePrefix "{0}"' })
+if ($problems.Count -gt 0) {
+    Write-Host "`nCannot install; fix these first:" -ForegroundColor Red
+    $problems | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+    exit 1
+}
+
 # backends.production.json is gitignored (site-specific). Seed it from the
 # committed example on first install; never overwrite an existing one.
 $backendsPath = Join-Path $Root $BackendsFile
@@ -53,7 +68,6 @@ if (-not (Test-Path $backendsPath)) {
 $LogDir = Join-Path $Root "logs"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
-$svcName = "$ServicePrefix McpAggregator"
 $exe     = Join-Path $Root ".venv\Scripts\python.exe"
 
 Write-Host "Installing $svcName ..." -ForegroundColor Cyan
