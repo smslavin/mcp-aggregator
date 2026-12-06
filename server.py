@@ -1139,11 +1139,6 @@ def load_network_settings() -> tuple[str, dict[str, Profile] | None]:
     return host, tokens
 
 
-def require_bearer_token(app, token: str | None):
-    """ASGI wrapper that rejects HTTP requests without the one bearer token."""
-    return access.authenticate(app, {token: FULL_ACCESS} if token else None)
-
-
 def load_allowed_origins() -> set[str]:
     """Browser origins allowed to call the aggregator (none by default)."""
     raw = os.environ.get("AGGREGATOR_ALLOWED_ORIGINS", "")

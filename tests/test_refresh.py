@@ -19,7 +19,7 @@ from starlette.requests import Request
 
 import server as agg
 from conftest import connect
-from test_http_backends import FIXTURE, _free_port, _wait_for_port
+from test_http_backends import FIXTURE, _free_port, _wait_for_http
 
 pytestmark = pytest.mark.anyio
 
@@ -49,7 +49,7 @@ class Backend:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        _wait_for_port(self.port)
+        _wait_for_http(self.port)
 
     def stop(self) -> None:
         if self.proc is not None:
