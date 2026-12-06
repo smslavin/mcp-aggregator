@@ -53,9 +53,31 @@ if __name__ == "__main__":
     parser.add_argument(
         "--grow", action="store_true", help="offer grow, which adds it later"
     )
+    parser.add_argument(
+        "--token", help="refuse every request without this bearer token"
+    )
     args = parser.parse_args()
     if args.extra:
         mcp.add_tool(extra)
     if args.grow:
         mcp.add_tool(grow)
-    mcp.run(args.transport, port=args.port)
+    if not args.token:
+        mcp.run(args.transport, port=args.port)
+    else:
+        import uvicorn
+        from starlette.responses import PlainTextResponse
+
+        app = mcp.sse_app() if args.transport == "sse" else mcp.streamable_http_app()
+        expected = f"Bearer {args.token}".encode()
+
+        async def guarded(scope, receive, send):
+            # As a backend that checks a shared token would (mcp-aggregator#26).
+            headers = dict(scope.get("headers", []))
+            if scope["type"] == "http" and headers.get(b"authorization") != expected:
+                await PlainTextResponse("unauthorized", status_code=401)(
+                    scope, receive, send
+                )
+                return
+            await app(scope, receive, send)
+
+        uvicorn.run(guarded, host="127.0.0.1", port=args.port, log_level="warning")

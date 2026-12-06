@@ -120,6 +120,7 @@ class BackendEntry:
     args: list[str] | None = None
     env: dict[str, str] | None = None
     read_only: bool = False
+    token_env: str | None = None  # see _auth_headers
 
 
 @dataclass(eq=False)
@@ -197,6 +198,22 @@ def _reason(exc: BaseException) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _auth_headers(token_env: str | None) -> dict[str, str] | None:
+    """The Authorization header for a backend that requires a token (#26).
+
+    token_env names the environment variable that holds it, as profiles do,
+    so the backends file holds no secret. Read on every connection, so a new
+    token takes effect at the backend's next reconnect. An unset variable is
+    an error the backend's status shows, rather than a request without auth.
+    """
+    if not token_env:
+        return None
+    token = os.environ.get(token_env, "").strip()
+    if not token:
+        raise RuntimeError(f"{token_env}, the backend's token_env, is unset")
+    return {"Authorization": f"Bearer {token}"}
+
+
 @asynccontextmanager
 async def _make_client(
     transport: str,
@@ -206,6 +223,7 @@ async def _make_client(
     env: dict[str, str] | None = None,
     timeout: float = 10,
     read_timeout: float = 60,
+    headers: dict[str, str] | None = None,
 ):
     if transport == "streamable_http":
         # streamable_http_client dropped its own timeout kwargs in mcp 2.0 —
@@ -220,6 +238,7 @@ async def _make_client(
                 pool=read_timeout,
             ),
             follow_redirects=True,
+            headers=headers,
         )
         async with http_client:
             async with streamable_http_client(url, http_client=http_client) as (
@@ -232,7 +251,9 @@ async def _make_client(
         async with stdio_client(params) as (read, write):
             yield read, write
     else:
-        async with sse_client(url, timeout=timeout, sse_read_timeout=read_timeout) as (
+        async with sse_client(
+            url, headers=headers, timeout=timeout, sse_read_timeout=read_timeout
+        ) as (
             read,
             write,
         ):
@@ -246,6 +267,7 @@ def _client_for(config: dict, **kwargs):
         command=config.get("command"),
         args=config.get("args"),
         env=config.get("env"),
+        headers=_auth_headers(config.get("token_env")),
         **kwargs,
     )
 
@@ -282,6 +304,16 @@ def check_backend(backend) -> None:
     needed = "command" if transport == "stdio" else "url"
     if not backend.get(needed):
         raise ValueError(f"backend '{name}': transport {transport} needs a {needed}")
+    token_env = backend.get("token_env")
+    if token_env is not None:
+        if transport == "stdio":
+            raise ValueError(
+                f"backend '{name}': token_env is for sse and streamable_http"
+            )
+        if not isinstance(token_env, str) or not token_env.strip():
+            raise ValueError(
+                f"backend '{name}': token_env must name an environment variable"
+            )
     if backend.get("include_tools") and backend.get("exclude_tools"):
         raise ValueError(
             f"backend '{name}': include_tools and exclude_tools are mutually exclusive"
@@ -389,6 +421,7 @@ async def _discover(state: BackendState) -> int:
                 args=config.get("args"),
                 env=config.get("env"),
                 read_only=_is_read_only(tool),
+                token_env=config.get("token_env"),
             )
             _tool_list.append(
                 types.Tool(
@@ -867,6 +900,7 @@ async def _proxy_call(prefixed_name: str, arguments: dict) -> types.CallToolResu
         url=entry.url,
         timeout=5,
         read_timeout=CALL_TIMEOUT_S,
+        headers=_auth_headers(entry.token_env),
     ) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -1037,6 +1071,13 @@ async def handle_backends(request: Request) -> JSONResponse:
     if body.get("transport") == "stdio":
         return JSONResponse(
             {"error": "stdio backends can only be added through the backends file"},
+            status_code=403,
+        )
+    # token_env sends the value of any of the aggregator's environment
+    # variables, its own tokens included, to the backend's URL (#26).
+    if "token_env" in body:
+        return JSONResponse(
+            {"error": "token_env can only be set in the backends file"},
             status_code=403,
         )
     try:
