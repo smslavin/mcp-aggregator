@@ -287,7 +287,7 @@ Point `AGGREGATOR_PROFILES_FILE` at a file like `profiles.example.json`:
   "profiles": {
     "site":     { "token_env": "AGGREGATOR_AUTH_TOKEN", "backends": "*", "admin": true },
     "presales": { "token_env": "AGG_TOKEN_PRESALES", "backends": ["mes", "graccess"], "read_only": true },
-    "docs":     { "token_env": "AGG_TOKEN_DOCS", "backends": ["docs"], "read_only": true }
+    "docs":     { "token_env": "AGG_TOKEN_DOCS", "backends": ["spdocs", "mesdocs"], "read_only": true }
   }
 }
 ```
@@ -297,7 +297,8 @@ Point `AGGREGATOR_PROFILES_FILE` at a file like `profiles.example.json`:
   committed or copied between machines. A profile whose variable is unset is left
   out with a warning; two profiles may not share a token.
 - **`backends`** is `"*"` or a list of backend names. A client sees only those
-  backends' tools, and a call to any other is refused.
+  backends' tools, and a call to any other is refused. A name no backend has is logged as a
+  warning at startup and after each reload.
 - **`read_only`** hides and refuses every tool not annotated `readOnlyHint=true`, as
   `AGGREGATOR_READ_ONLY` does for everyone. `AGGREGATOR_READ_ONLY` still applies on
   top of every profile.

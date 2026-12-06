@@ -380,6 +380,71 @@ async def test_the_session_table_is_bounded(monkeypatch):
     assert list(access._sessions) == ["s2", "s3", "s4"]
 
 
+async def test_a_client_opening_sessions_pushes_out_only_its_own(monkeypatch):
+    # #25: dropping the oldest of all let one client unbind everyone else's.
+    monkeypatch.setattr(access, "MAX_SESSIONS", 3)
+    monkeypatch.setattr(access, "_sessions", access.OrderedDict())
+    access._bind("site-1", SITE)
+    for i in range(10):
+        access._bind(f"p{i}", PRESALES)
+    assert "site-1" in access._sessions
+    assert access._sessions["site-1"] is SITE
+    assert len(access._sessions) == 3
+
+
+async def test_a_second_session_id_is_refused():
+    # #25: the check read the first value, the SSE transport routes on the last.
+    client = _client(_session_app())
+    assert client.get("/sse", headers=_auth("site-token")).status_code == 200
+    ambiguous = client.post(
+        "/messages/?session_id=mine&session_id=abc123", headers=_auth("presales-token")
+    )
+    assert ambiguous.status_code == 400
+    assert (
+        client.post(
+            "/messages/?session_id=abc123", headers=_auth("presales-token")
+        ).status_code
+        == 403
+    )
+
+
+async def test_a_second_session_header_is_refused():
+    client = _client(_session_app())
+    headers = [
+        ("mcp-session-id", "mine"),
+        ("mcp-session-id", "s-1"),
+        ("authorization", "Bearer presales-token"),
+    ]
+    assert client.post("/mcp", headers=headers).status_code == 400
+
+
+async def test_profile_backend_names_no_backend_has_are_warned_about(caplog):
+    # #28: the example's "docs" matched no backend and gave an empty tool list.
+    docs = Profile("docs", frozenset({"docs", "mesdocs"}), read_only=True)
+    tokens = {"a": SITE, "b": docs, "c": docs}
+    warnings = access.warn_unknown_backends(tokens, ["mes", "spdocs", "mesdocs"])
+    assert warnings == [
+        "Profile 'docs' names backend(s) that don't exist: docs (backends: mes, mesdocs, spdocs)"
+    ]
+    assert warnings[0] in caplog.text
+    assert access.warn_unknown_backends(None, ["mes"]) == []
+
+
+async def test_the_example_profiles_name_only_production_backends():
+    root = Path(__file__).parent.parent
+    profiles = json.loads((root / "profiles.example.json").read_text())["profiles"]
+    production = {
+        b["name"]
+        for b in json.loads((root / "backends.production.example.json").read_text())
+    }
+    # The docs servers' names, from aveva-docs-kg's "Serving the demo site": stdio
+    # entries with machine paths, so not in the example a fresh install copies.
+    production |= {"spdocs", "mesdocs"}
+    for name, entry in profiles.items():
+        if entry["backends"] != "*":
+            assert set(entry["backends"]) <= production, name
+
+
 # --- End to end: real clients, both transports ----------------------------------
 
 
