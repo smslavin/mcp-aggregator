@@ -35,6 +35,28 @@ def _wait_for_port(port: int, timeout: float = 5.0) -> None:
     raise TimeoutError(f"mock backend never opened port {port}")
 
 
+def _wait_for_http(port: int, timeout: float = 10.0) -> None:
+    """Wait until the server on port answers an HTTP request, with any status.
+
+    An open port isn't enough after a restart on the same port: a request
+    sent at once was sometimes reset (ReadError), which failed discovery in
+    one full run in about ten (#30).
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as s:
+                s.sendall(
+                    b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+                )
+                if s.recv(12).startswith(b"HTTP/"):
+                    return
+        except OSError:
+            pass
+        time.sleep(0.05)
+    raise TimeoutError(f"mock backend on port {port} never answered HTTP")
+
+
 @pytest.fixture
 def http_backend(request):
     """Spawn tests/fixtures/http_mock_backend.py, params: "sse" | "streamable_http"

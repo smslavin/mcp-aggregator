@@ -6,6 +6,7 @@ from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+import access
 import server
 
 # conftest's autouse state-reset fixture is async, so every test runs under anyio.
@@ -57,7 +58,7 @@ def _app():
 
 
 async def test_no_token_passes_through():
-    client = TestClient(server.require_bearer_token(_app(), None))
+    client = TestClient(access.authenticate(_app(), None))
     assert client.get("/backends").status_code == 200
 
 
@@ -71,7 +72,7 @@ async def test_no_token_passes_through():
     ],
 )
 async def test_token_enforced(headers, status):
-    client = TestClient(server.require_bearer_token(_app(), "s3cret"))
+    client = TestClient(access.authenticate(_app(), {"s3cret": access.FULL_ACCESS}))
     assert client.get("/backends", headers=headers).status_code == status
     assert client.post("/backends", headers=headers).status_code == status
 
