@@ -89,7 +89,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 
 import access
-from access import FULL_ACCESS, NO_ACCESS, Profile
+from access import FULL_ACCESS, Profile
 
 load_dotenv()
 
@@ -166,12 +166,9 @@ _registry_lock = asyncio.Lock()
 _states: dict[str, BackendState] = {}  # by backend name
 _shutdown_event = asyncio.Event()
 _backends_path: str = ""  # set in main(), used by reload endpoint
-# The profile of a request that carries none: a stdio client, or (with a
-# profiles file) anything that slipped past authentication. Set in main().
-_fallback_profile: Profile = FULL_ACCESS
-_tokens: dict[str, Profile] | None = (
-    None  # set in main(); reload checks profile names against it
-)
+# Who may see and call what: tokens, the fallback profile, AGGREGATOR_READ_ONLY.
+# Set once in main() (access.load_access); reload checks profile names against it.
+_access: access.Access = access.Access()
 
 
 def _reason(exc: BaseException) -> str:
@@ -552,7 +549,7 @@ async def _reload(entries: list[dict]) -> dict:
             logger.info("Management: reload removed backend '%s'", name)
     new = [_add(cfg, "file") for name, cfg in desired.items() if name not in _states]
     failed = await _activate_all(new)
-    access.warn_unknown_backends(_tokens, _states)
+    access.warn_unknown_backends(_access.tokens, _states)
     return {
         "added_tools": sum(s.tools for s in new),
         "removed_tools": removed_tools,
@@ -884,38 +881,15 @@ def _is_read_only(tool: types.Tool) -> bool:
     return bool(tool.annotations and tool.annotations.read_only_hint)
 
 
-def _read_only_mode() -> bool:
-    """AGGREGATOR_READ_ONLY=1 hides and refuses every tool not marked read-only."""
-    return os.environ.get("AGGREGATOR_READ_ONLY", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-
-
 def _profile(ctx) -> Profile:
     """The caller's profile, from the HTTP request the MCP message came in on."""
     request = getattr(ctx, "request", None) if ctx is not None else None
-    return access.profile_of(getattr(request, "scope", None), _fallback_profile)
+    return _access.profile_of(getattr(request, "scope", None))
 
 
 def _refusal(entry: BackendEntry, name: str, profile: Profile) -> str | None:
     """Why this profile may not see or call the tool, or None."""
-    if not profile.sees(entry.backend_name):
-        return f"Refused: {name} is not available to this client (profile '{profile.name}')."
-    if entry.read_only:
-        return None
-    if _read_only_mode():
-        return (
-            f"Refused: {name} can change the system and this "
-            "aggregator is running read-only (AGGREGATOR_READ_ONLY)."
-        )
-    if profile.read_only:
-        return (
-            f"Refused: {name} can change the system and this client's access "
-            f"is read-only (profile '{profile.name}')."
-        )
-    return None
+    return _access.refusal(profile, entry.backend_name, name, entry.read_only)
 
 
 def _refused(text: str) -> types.CallToolResult:
@@ -1000,8 +974,8 @@ def admin_only(handler):
     """
 
     async def guarded(request: Request) -> Response:
-        profile = access.profile_of(request.scope, _fallback_profile)
-        if not profile.admin:
+        profile = _access.admin_refusal(request.scope)
+        if profile is not None:
             logger.warning(
                 "Management: refused %s %s for profile '%s'",
                 request.method,
@@ -1321,11 +1295,13 @@ def build_starlette_app(server: Server) -> Starlette:
 
 
 async def main() -> None:
-    global _backends_path, _fallback_profile, _tokens
+    global _backends_path, _access
 
     # Validate before discovery so a bad config fails fast.
     bind_host, tokens = load_network_settings()
     profiles = bool(os.environ.get("AGGREGATOR_PROFILES_FILE", "").strip())
+    # Over stdio the client is the process that started this one: full access.
+    _access = access.load_access(tokens, stdio="--stdio" in sys.argv)
 
     backends_file = os.environ.get("BACKENDS_FILE", "backends.json")
     _backends_path = (
@@ -1339,7 +1315,6 @@ async def main() -> None:
         check_backends(backends)
     except ValueError as e:
         raise SystemExit(f"{_backends_path}: {e}") from None
-    _tokens = tokens
     access.warn_unknown_backends(tokens, [b["name"] for b in backends])
 
     failed = await _activate_all([_add(b, "file") for b in backends])
@@ -1356,13 +1331,10 @@ async def main() -> None:
     if "--stdio" in sys.argv:
         from mcp.server.stdio import stdio_server
 
-        # The client is the process that started this one: full access.
         logger.info("Starting in stdio mode")
         async with stdio_server() as (read, write):
             await server.run(read, write, server.create_initialization_options())
     else:
-        if profiles:
-            _fallback_profile = NO_ACCESS
         app = refuse_browser_requests(
             access.authenticate(build_starlette_app(server), tokens),
             bind_host,

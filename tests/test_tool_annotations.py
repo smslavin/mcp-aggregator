@@ -24,12 +24,18 @@ def _text(result):
     return next(b.text for b in result.content if hasattr(b, "text"))
 
 
+def _read_only(monkeypatch, value="1"):
+    # Read once at startup (#27), so a test sets the policy, not the variable.
+    monkeypatch.setattr(
+        agg, "_access", agg.access.load_access(None, {"AGGREGATOR_READ_ONLY": value})
+    )
+
+
 async def _tools():
     return {t.name: t for t in (await agg._handle_list_tools(None, None)).tools}
 
 
 async def test_annotations_are_forwarded(monkeypatch):
-    monkeypatch.delenv("AGGREGATOR_READ_ONLY", raising=False)
     await connect(BACKEND)
     tools = await _tools()
 
@@ -46,7 +52,6 @@ async def test_only_explicit_read_only_counts(monkeypatch):
 
 
 async def test_full_mode_lists_and_calls_everything(monkeypatch):
-    monkeypatch.delenv("AGGREGATOR_READ_ONLY", raising=False)
     await connect(BACKEND)
     assert set(await _tools()) == {
         "mock__read_value",
@@ -64,14 +69,14 @@ async def test_full_mode_lists_and_calls_everything(monkeypatch):
 
 @pytest.mark.parametrize("value", ["1", "true", "YES"])
 async def test_read_only_mode_hides_writes(monkeypatch, value):
-    monkeypatch.setenv("AGGREGATOR_READ_ONLY", value)
+    _read_only(monkeypatch, value)
     await connect(BACKEND)
     assert set(await _tools()) == {"mock__read_value"}
 
 
 @pytest.mark.parametrize("tool", ["mock__delete_thing", "mock__unlabelled"])
 async def test_read_only_mode_refuses_write_calls(monkeypatch, tool):
-    monkeypatch.setenv("AGGREGATOR_READ_ONLY", "1")
+    _read_only(monkeypatch)
     await connect(BACKEND)
 
     params = agg.types.CallToolRequestParams(name=tool, arguments={"tag": "x"})
@@ -81,7 +86,7 @@ async def test_read_only_mode_refuses_write_calls(monkeypatch, tool):
 
 
 async def test_read_only_mode_still_serves_reads(monkeypatch):
-    monkeypatch.setenv("AGGREGATOR_READ_ONLY", "1")
+    _read_only(monkeypatch)
     await connect(BACKEND)
 
     params = agg.types.CallToolRequestParams(
