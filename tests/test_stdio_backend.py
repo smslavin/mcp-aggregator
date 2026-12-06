@@ -9,6 +9,7 @@ import asyncio
 import sys
 from pathlib import Path
 
+import anyio
 import pytest
 
 import server as agg
@@ -31,7 +32,7 @@ def _text(result: agg.types.CallToolResult) -> str:
 @pytest.mark.anyio
 async def test_stdio_discovery_registers_tools():
     state = await connect(STDIO_BACKEND)
-    assert state.tools == 2
+    assert state.tools == 3
     entry = agg._tool_registry["stdiomock__echo"]
     assert entry.transport == "stdio"
     assert entry.url is None
@@ -69,3 +70,40 @@ async def test_stdio_persistent_pool_reuses_subprocess():
     # A fresh subprocess per call would return "1" both times.
     assert _text(first) == "1"
     assert _text(second) == "2"
+
+
+@pytest.mark.anyio
+async def test_a_backend_that_dies_is_started_again(monkeypatch):
+    # #33: the process died, every later call failed with "Connection closed",
+    # and /backends still said ready, until a manual remove and reload.
+    monkeypatch.setattr(agg, "POOL_WAIT_S", 10)
+    state = await connect(STDIO_BACKEND)
+    assert _text(await agg._proxy_call("stdiomock__call_count", {})) == "1"
+
+    # A call out when the process dies may have run: it fails and says so.
+    with pytest.raises(RuntimeError, match="may or may not have run"):
+        await agg._proxy_call("stdiomock__crash", {})
+
+    # The next call waits for the new process; its count starts again.
+    result = await agg._proxy_call("stdiomock__call_count", {})
+    assert _text(result) == "1"
+    assert state.session is not None
+
+
+@pytest.mark.anyio
+async def test_a_backend_that_dies_between_calls_is_started_again_before_the_next(
+    monkeypatch,
+):
+    monkeypatch.setattr(agg, "POOL_WAIT_S", 10)
+    state = await connect(STDIO_BACKEND)
+    first = state.session
+    with pytest.raises(RuntimeError):
+        await agg._proxy_call("stdiomock__crash", {})
+    # No call needed: the pool notices on its own and starts it again.
+    with anyio.fail_after(10):
+        while state.session is None or state.session is first:
+            await asyncio.sleep(0.05)
+    assert (
+        _text(await agg._proxy_call("stdiomock__echo", {"text": "back"}))
+        == "echo: back"
+    )

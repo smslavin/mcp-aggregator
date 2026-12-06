@@ -60,7 +60,9 @@ doesn't answer the refresh keeps the tools it had. A pooled backend is also list
 again whenever its session reconnects, and whenever it sends
 `notifications/tools/list_changed`. When a call finds a restarted Streamable HTTP
 backend no longer knows the pool's session, the pool reconnects at once and the call is
-sent again: the backend refused it without running it.
+sent again: the backend refused it without running it. When a stdio backend's process
+dies, the pool starts it again within a few seconds, without waiting for a call. A
+call that was out when it died fails and says it may have run; it is never sent again.
 
 Whenever the tool list changes (a backend answers, is added, refreshed, reloaded or removed),
 the aggregator tells connected clients: `notifications/tools/list_changed` for

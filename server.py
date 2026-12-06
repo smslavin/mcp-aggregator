@@ -608,11 +608,11 @@ async def _retry_pending_backends() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _shutdown_or(event: asyncio.Event) -> bool:
-    """Wait for shutdown or event; True if it was shutdown."""
+async def _shutdown_or(*events: asyncio.Event) -> bool:
+    """Wait for shutdown or any of events; True if it was shutdown."""
     waits = [
         asyncio.ensure_future(_shutdown_event.wait()),
-        asyncio.ensure_future(event.wait()),
+        *(asyncio.ensure_future(e.wait()) for e in events),
     ]
     try:
         await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
@@ -636,11 +636,62 @@ def _session_lost(e: BaseException) -> bool:
     )
 
 
+class _EofWatch:
+    """A session's read stream that calls on_eof once when the backend stops talking.
+
+    A stdio backend whose process dies just ends its output. The session
+    then refuses every call with "Connection closed" but stays in place, and
+    nothing told the pool, so the backend stayed dead until a manual reload
+    (#33). This wrapper is how the pool hears of it at once. It implements
+    mcp's ReadStream protocol and passes the sender's context through.
+    """
+
+    def __init__(self, inner, on_eof) -> None:
+        self._inner = inner
+        self._on_eof = on_eof
+
+    @property
+    def last_context(self):
+        return getattr(self._inner, "last_context", None)
+
+    async def receive(self):
+        try:
+            return await self._inner.receive()
+        except (anyio.EndOfStream, anyio.ClosedResourceError):
+            self._on_eof()
+            raise
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        try:
+            return await self._inner.__anext__()
+        except (StopAsyncIteration, anyio.ClosedResourceError):
+            self._on_eof()
+            raise
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.aclose()
+
+
+class _BackendClosed(Exception):
+    """The backend ended the session: its process exited, or its stream closed."""
+
+
 async def _run_persistent_pool(state: BackendState) -> None:
     """Keep one persistent ClientSession open for a pooled backend.
 
     Reconnects automatically on drop (HTTP) or respawns the subprocess
-    (stdio). Exits when cancelled or when _shutdown_event fires.
+    (stdio), including when the backend just stops talking, as a stdio
+    process that dies does (#33). Exits when cancelled or when
+    _shutdown_event fires.
 
     The backend's tools are listed again after a reconnect, since a dropped
     session usually means the backend restarted, and whenever the backend
@@ -659,18 +710,35 @@ async def _run_persistent_pool(state: BackendState) -> None:
     while True:
         try:
             async with _client_for(state.config) as (read, write):
+                # This connection's own: a stream that ends while the pool
+                # is leaving it on purpose can't wake a later connection.
+                closed = asyncio.Event()
+
+                def on_eof() -> None:
+                    closed.set()
+                    if state.session is not None and state.session is current:
+                        # No call goes to it from now on; they wait for the
+                        # new session instead.
+                        state.session = None
+                        state.session_ready.clear()
+
+                current = None
                 async with ClientSession(
-                    read, write, message_handler=on_message
+                    _EofWatch(read, on_eof), write, message_handler=on_message
                 ) as session:
                     await session.initialize()
+                    current = session
                     state.session = session
                     state.session_ready.set()
                     logger.info("Pool ready: '%s' (%s)", state.name, state.transport)
                     if connected_before:
                         _refresh_soon(state, "reconnected")
                     connected_before = True
-                    if await _shutdown_or(state.reconnect):
+                    if await _shutdown_or(state.reconnect, closed):
                         return
+                    if closed.is_set():
+                        # Not at once: a process that dies on start would loop.
+                        raise _BackendClosed("the backend closed the connection")
                     state.reconnect.clear()
                     logger.info(
                         "Pool '%s': the backend lost the session; reconnecting",
@@ -775,6 +843,19 @@ async def _proxy_call(prefixed_name: str, arguments: dict) -> types.CallToolResu
                     entry.original_name, merged, read_timeout_seconds=CALL_TIMEOUT_S
                 )
             except MCPError as e:
+                if e.code == types.CONNECTION_CLOSED:
+                    # The backend went away while the call was out: it may
+                    # have run, so it is never retried. The pool starts the
+                    # backend again (#33).
+                    if state.session is session:
+                        state.session = None
+                        state.session_ready.clear()
+                        state.reconnect.set()
+                    raise RuntimeError(
+                        f"backend '{entry.backend_name}' closed its connection during "
+                        "the call, so it may or may not have run; it is being "
+                        "restarted, so check before trying again"
+                    ) from e
                 # A restarted backend: without this, every call failed with
                 # "Session not found" until the aggregator restarted (#8).
                 if not _session_lost(e) or attempt == 2:
