@@ -253,6 +253,25 @@ ready yet (or drops), a call waits up to 5 s for it and otherwise fails with "ba
 is reconnecting"; it never runs in a one-off process, which would lack that state. The
 pool reconnects on its own.
 
+### Backends that need a token
+
+A backend on another machine should check a token, as the aggregator itself does. Give
+its entry `token_env`, the name of the environment variable that holds the token, and
+the aggregator sends `Authorization: Bearer <token>` on every connection to it:
+
+```json
+[
+  { "name": "mes", "url": "http://<mes-host>:8001/mcp", "transport": "streamable_http", "token_env": "MES_MCP_TOKEN" }
+]
+```
+
+The file holds only the variable's name; restart the aggregator after changing the
+token. While the variable is unset the backend stays pending, and
+its status names the variable. `token_env` is for `sse` and `streamable_http` only, and
+only the backends file can set it: `POST /backends` refuses it with `403`, because it
+would send any of the aggregator's environment variables, its own tokens included, to
+a URL of the caller's choosing.
+
 ## Network access
 
 The aggregator exposes every backend tool, including galaxy write tools, with no
