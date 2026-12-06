@@ -2,7 +2,9 @@
 
 Changes that affect how mcp-aggregator is installed, configured or used. Issue and PR numbers refer to this repository unless another is named. Each release's notes on GitHub hold the full upgrade steps.
 
-## Unreleased
+## 3.2.0 (2026-12-06)
+
+Upgrading from 3.1.0: pull and restart the service; no setting changes. `AGGREGATOR_READ_ONLY` is now read once at startup, so a change to it needs a restart, like every other setting. A backend that should get a token needs `token_env` in its backends-file entry and the variable set for the service (README, "Backends that need a token").
 
 - **A stdio backend whose process dies is started again** (#33). The session then refused every call with `Connection closed`, and `GET /backends` still showed the backend `ready`, until it was removed and reloaded by hand; on MDDEMO a crashed docs server stayed down that way. The pool now hears the process end and starts it again within a few seconds, with the 2 s pause between tries it uses for other drops. Calls made meanwhile wait for the new process. A call that was out when the process died fails with a message that it may or may not have run, and is never sent again, since it may have been a write.
 - **The access policy is one object, set at startup** (#27). `access.Access` holds the tokens, the profile of a request that carries none, and `AGGREGATOR_READ_ONLY`, and answers what a profile may see, call and manage. That used to be split between `access.py` and `server.py`, which also re-read `AGGREGATOR_READ_ONLY` on every call. Behaviour is unchanged, except that a change to `AGGREGATOR_READ_ONLY` now takes a restart, as every other setting does.
