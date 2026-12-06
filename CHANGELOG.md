@@ -5,6 +5,8 @@ Changes that affect how mcp-aggregator is installed, configured or used. Issue a
 ## Unreleased
 
 - **`install_service.ps1` refuses to install beside an older aggregator** (#29). With the old `AVEVA Demo McpAggregator` still there, it installed a second aggregator on port 8100. The new one couldn't bind, so NSSM restarted it every 60 s, and after a reboot whichever started first won. The script now refuses, before changing anything, while the aggregator exists under another `-ServicePrefix`, and gives the command that removes it. It also refuses while anything else holds the port. The check, `scripts/ServiceConflicts.ps1`, is the same file in mes-mcp, graccess-mcp and agent-chat-ui.
+- **A session can't be taken over with a second `session_id`** (#25). The check that a session stays with its token read the first `session_id` in the query, and the SSE transport routes on the last, so `?session_id=<own>&session_id=<another's>` put messages into another client's session. A request that names its session twice, in the query or the `mcp-session-id` header, now gets `400`. A full session table (4,096) now drops the client's own oldest session, not the oldest of all, so one client opening sessions in a loop can no longer unbind everyone else's.
+- **A profile's unknown backend names are logged** (#28). `profiles.example.json` and the README used `docs`, which no backend has: copied, it gave that client an empty tool list with no warning. The aggregator now warns at startup and after each reload about each name no backend has, and the example uses `spdocs` and `mesdocs`.
 
 ## 3.1.0 (2026-12-03)
 

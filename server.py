@@ -169,6 +169,9 @@ _backends_path: str = ""  # set in main(), used by reload endpoint
 # The profile of a request that carries none: a stdio client, or (with a
 # profiles file) anything that slipped past authentication. Set in main().
 _fallback_profile: Profile = FULL_ACCESS
+_tokens: dict[str, Profile] | None = (
+    None  # set in main(); reload checks profile names against it
+)
 
 
 def _reason(exc: BaseException) -> str:
@@ -549,6 +552,7 @@ async def _reload(entries: list[dict]) -> dict:
             logger.info("Management: reload removed backend '%s'", name)
     new = [_add(cfg, "file") for name, cfg in desired.items() if name not in _states]
     failed = await _activate_all(new)
+    access.warn_unknown_backends(_tokens, _states)
     return {
         "added_tools": sum(s.tools for s in new),
         "removed_tools": removed_tools,
@@ -1236,7 +1240,7 @@ def build_starlette_app(server: Server) -> Starlette:
 
 
 async def main() -> None:
-    global _backends_path, _fallback_profile
+    global _backends_path, _fallback_profile, _tokens
 
     # Validate before discovery so a bad config fails fast.
     bind_host, tokens = load_network_settings()
@@ -1254,6 +1258,8 @@ async def main() -> None:
         check_backends(backends)
     except ValueError as e:
         raise SystemExit(f"{_backends_path}: {e}") from None
+    _tokens = tokens
+    access.warn_unknown_backends(tokens, [b["name"] for b in backends])
 
     failed = await _activate_all([_add(b, "file") for b in backends])
     logger.info(

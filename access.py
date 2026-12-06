@@ -26,6 +26,7 @@ import os
 import re
 from collections import OrderedDict
 from dataclasses import dataclass
+from urllib.parse import parse_qsl
 
 from starlette.responses import JSONResponse
 
@@ -148,6 +149,27 @@ def load_tokens(base_dir: str, environ=os.environ) -> dict[str, Profile] | None:
     return tokens
 
 
+def warn_unknown_backends(tokens: dict[str, Profile] | None, names) -> list[str]:
+    """Warn about each profile's backend names that no backend has (#28).
+
+    A misspelt or copied name, such as the example's old "docs" where the
+    backends are "spdocs" and "mesdocs", otherwise gives that client an empty
+    tool list with no sign why. Returns the warnings.
+    """
+    warnings = []
+    known = set(names)
+    for p in {id(p): p for p in (tokens or {}).values()}.values():
+        missing = sorted((p.backends or frozenset()) - known)
+        if missing:
+            warnings.append(
+                f"Profile '{p.name}' names backend(s) that don't exist: {', '.join(missing)}"
+                f" (backends: {', '.join(sorted(known)) or 'none'})"
+            )
+    for w in warnings:
+        logger.warning(w)
+    return warnings
+
+
 # --- Sessions --------------------------------------------------------------
 # A Streamable HTTP or SSE session belongs to the profile that opened it: a
 # later request on it with another client's token is refused, so a session id
@@ -159,26 +181,53 @@ _SSE_SESSION = re.compile(rb"session_id=([0-9a-fA-F-]+)")
 
 
 def _bind(session_id: str, profile: Profile) -> bool:
-    """Bind a session to a profile; False when it belongs to another one."""
+    """Bind a session to a profile; False when it belongs to another one.
+
+    A full table makes room by dropping the profile's own oldest session (#25).
+    Dropping the oldest of all let one client, opening sessions in a loop,
+    push every other client's bindings out; an unbound session is then bound
+    to whoever uses it next.
+    """
     bound = _sessions.get(session_id)
     if bound is None:
         _sessions[session_id] = profile
         while len(_sessions) > MAX_SESSIONS:
-            _sessions.popitem(last=False)
+            own = next((s for s, p in _sessions.items() if p is profile), None)
+            if own is None or own == session_id:
+                _sessions.popitem(last=False)
+            else:
+                del _sessions[own]
         return True
     _sessions.move_to_end(session_id)
     return bound is profile
 
 
+class AmbiguousSession(ValueError):
+    """A request that names its session more than once."""
+
+
 def _session_of(scope) -> str | None:
-    """The session a request continues: Streamable HTTP's header, SSE's query."""
-    for k, v in scope.get("headers", []):
-        if k == b"mcp-session-id":
-            return v.decode("latin-1")
+    """The session a request continues: Streamable HTTP's header, SSE's query.
+
+    Raises AmbiguousSession for more than one header, or more than one
+    session_id (#25): this check read the first, the SSE transport routes on
+    the last, so a second value carried a request into another client's
+    session.
+    """
+    ids = [v for k, v in scope.get("headers", []) if k == b"mcp-session-id"]
+    if len(ids) > 1:
+        raise AmbiguousSession("more than one mcp-session-id header")
+    if ids:
+        return ids[0].decode("latin-1")
     if scope.get("path", "").startswith("/messages"):
-        match = _SSE_SESSION.search(scope.get("query_string", b""))
-        if match:
-            return match.group(1).decode("ascii")
+        query = scope.get("query_string", b"").decode("latin-1")
+        values = [
+            v for k, v in parse_qsl(query, keep_blank_values=True) if k == "session_id"
+        ]
+        if len(values) > 1:
+            raise AmbiguousSession("more than one session_id")
+        if values:
+            return values[0]
     return None
 
 
@@ -221,7 +270,18 @@ def authenticate(
                 scope, receive, send
             )
             return
-        session = _session_of(scope)
+        try:
+            session = _session_of(scope)
+        except AmbiguousSession as e:
+            logger.warning(
+                "Refused %s %s from profile '%s': %s",
+                scope.get("method"),
+                scope.get("path"),
+                profile.name,
+                e,
+            )
+            await JSONResponse({"error": str(e)}, status_code=400)(scope, receive, send)
+            return
         if session is not None and not _bind(session, profile):
             logger.warning(
                 "Refused %s %s: session belongs to another profile than '%s'",
