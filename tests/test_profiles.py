@@ -58,7 +58,6 @@ FILE = {
 @pytest.fixture(autouse=True)
 def _fresh_sessions(monkeypatch):
     monkeypatch.setattr(access, "_sessions", access.OrderedDict())
-    monkeypatch.delenv("AGGREGATOR_READ_ONLY", raising=False)
 
 
 # --- The profiles file ---------------------------------------------------------
@@ -207,7 +206,7 @@ async def test_the_site_profile_keeps_full_access(two_backends, caplog):
 async def test_aggregator_read_only_applies_on_top_of_every_profile(
     two_backends, monkeypatch
 ):
-    monkeypatch.setenv("AGGREGATOR_READ_ONLY", "1")
+    monkeypatch.setattr(agg, "_access", access.Access(read_only=True))
     assert await _names(SITE) == {"mes__read_value", "galaxy__read_value"}
     error, text = await _call(SITE, "mes__delete_thing")
     assert error and "(AGGREGATOR_READ_ONLY)" in text
@@ -215,12 +214,31 @@ async def test_aggregator_read_only_applies_on_top_of_every_profile(
 
 async def test_a_request_without_a_profile_gets_the_fallback(two_backends, monkeypatch):
     # With a profiles file the fallback is no access: nothing slips through.
-    monkeypatch.setattr(agg, "_fallback_profile", NO_ACCESS)
+    monkeypatch.setattr(agg, "_access", access.Access(fallback=NO_ACCESS))
     assert await _names(None) == set()
     assert (await _call(None, "mes__read_value"))[0]
     # Without one (and for a stdio client) it is full access, as before #21.
-    monkeypatch.setattr(agg, "_fallback_profile", FULL_ACCESS)
+    monkeypatch.setattr(agg, "_access", access.Access(fallback=FULL_ACCESS))
     assert len(await _names(None)) == 6
+
+
+async def test_the_policy_is_set_once_from_the_environment():
+    # #27: the fallback, read-only and the tokens come from one place.
+    profiles = {"AGGREGATOR_PROFILES_FILE": "profiles.json"}
+    assert access.load_access(TOKENS, profiles).fallback is NO_ACCESS
+    # Over stdio the client started the aggregator itself.
+    assert access.load_access(TOKENS, profiles, stdio=True).fallback is FULL_ACCESS
+    assert access.load_access(None, {}).fallback is FULL_ACCESS
+    assert access.load_access(None, {"AGGREGATOR_READ_ONLY": "yes"}).read_only
+    assert not access.load_access(None, {"AGGREGATOR_READ_ONLY": "0"}).read_only
+    assert access.load_access(TOKENS, {}).tokens is TOKENS
+
+
+async def test_a_management_request_needs_an_admin_profile():
+    policy = access.Access(fallback=NO_ACCESS)
+    admin = Profile("site", None, admin=True)
+    assert policy.admin_refusal({access.SCOPE_KEY: admin}) is None
+    assert policy.admin_refusal({}) is NO_ACCESS
 
 
 # --- Tokens, the management API and sessions -----------------------------------
@@ -457,7 +475,7 @@ def _free_port() -> int:
 @pytest.fixture
 async def running(two_backends, monkeypatch):
     """The aggregator's app with profiles, served on a free port."""
-    monkeypatch.setattr(agg, "_fallback_profile", NO_ACCESS)
+    monkeypatch.setattr(agg, "_access", access.Access(TOKENS, fallback=NO_ACCESS))
     port = _free_port()
     app = access.authenticate(agg.build_starlette_app(agg.build_server()), TOKENS)
     userver = uvicorn.Server(

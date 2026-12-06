@@ -53,6 +53,78 @@ FULL_ACCESS = Profile("default", None, read_only=False, admin=True)
 NO_ACCESS = Profile("none", frozenset(), read_only=True, admin=False)
 """With a profiles file, a request that somehow carries no profile."""
 
+
+def read_only_env(environ=os.environ) -> bool:
+    """AGGREGATOR_READ_ONLY=1/true/yes: every tool not marked read-only is hidden and refused."""
+    return environ.get("AGGREGATOR_READ_ONLY", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+@dataclass(frozen=True)
+class Access:
+    """The whole access policy, fixed at startup (#27).
+
+    tokens: token -> Profile, or None for no auth. fallback: the profile of a
+    request that carries none (a stdio client, or with a profiles file
+    anything that slipped past authenticate()). read_only: AGGREGATOR_READ_ONLY,
+    applied on top of every profile. The policy used to be split: Profile
+    here, and how read-only combined, who was admin and the fallback in
+    server.py, which also re-read AGGREGATOR_READ_ONLY on every call.
+    """
+
+    tokens: dict[str, Profile] | None = None
+    fallback: Profile = FULL_ACCESS
+    read_only: bool = False
+
+    def profile_of(self, scope) -> Profile:
+        """The profile authenticate() put in the ASGI scope, else the fallback."""
+        return profile_of(scope, self.fallback)
+
+    def refusal(
+        self, profile: Profile, backend: str, tool: str, tool_read_only: bool
+    ) -> str | None:
+        """Why this profile may not see or call the tool, or None."""
+        if not profile.sees(backend):
+            return f"Refused: {tool} is not available to this client (profile '{profile.name}')."
+        if tool_read_only:
+            return None
+        if self.read_only:
+            return (
+                f"Refused: {tool} can change the system and this "
+                "aggregator is running read-only (AGGREGATOR_READ_ONLY)."
+            )
+        if profile.read_only:
+            return (
+                f"Refused: {tool} can change the system and this client's access "
+                f"is read-only (profile '{profile.name}')."
+            )
+        return None
+
+    def admin_refusal(self, scope) -> Profile | None:
+        """None when the request may use the management API, else its profile."""
+        profile = self.profile_of(scope)
+        return None if profile.admin else profile
+
+
+def load_access(
+    tokens: dict[str, Profile] | None, environ=os.environ, *, stdio: bool = False
+) -> Access:
+    """The policy for this process, from load_tokens()'s result and the environment.
+
+    With a profiles file, a request without a profile gets nothing, except
+    over stdio, where the client is the process that started this one.
+    """
+    profiles = bool(environ.get("AGGREGATOR_PROFILES_FILE", "").strip())
+    return Access(
+        tokens=tokens,
+        fallback=NO_ACCESS if profiles and not stdio else FULL_ACCESS,
+        read_only=read_only_env(environ),
+    )
+
+
 _KEYS = {"token_env", "backends", "read_only", "admin"}
 
 
