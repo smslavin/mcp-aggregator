@@ -2,8 +2,9 @@
 
 A profile names the backends a client sees, whether it gets only read-only
 tools, and whether it may use the management API. One aggregator then serves
-the site (every tool, admin) and outside clients such as Claude Desktop, which
-has no confirmation step (a read-only subset), at once.
+the site (every tool, admin) and outside clients such as Claude Desktop (a
+read-only subset), at once. Claude Desktop's own per-tool allow/ask/block
+settings belong to its user, so the profile here is the control.
 
 With AGGREGATOR_PROFILES_FILE set, every request needs a token from that file,
 loopback included. Without it nothing changes: AGGREGATOR_AUTH_TOKEN, if set,
