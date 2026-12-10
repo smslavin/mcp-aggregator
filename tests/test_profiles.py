@@ -475,7 +475,9 @@ async def test_the_shared_example_gives_outside_clients_no_write_access():
     # #40: shared machines (Azure, Skytap, MDDEMO) copy profiles.example.json.
     # Only the site's admin profile may write there; builder lives in the
     # demo-VM example, for a person's own isolated VM.
-    env = {e["token_env"]: f"t-{n}" for n, e in _example(EXAMPLES[0])["profiles"].items()}
+    env = {
+        e["token_env"]: f"t-{n}" for n, e in _example(EXAMPLES[0])["profiles"].items()
+    }
     for profile in access.parse_profiles(_example(EXAMPLES[0]), env).values():
         assert profile.admin or profile.read_only, profile.name
 
