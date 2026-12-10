@@ -445,7 +445,7 @@ answers, and its tools then appear.
 ```
 
 Edit the `$BackendsFile` variable at the top of `install_service.ps1` to point at your
-backends config. The service is installed as `AVEVA Agent Recon McpAggregator` on port 8100; `-ServicePrefix` changes the prefix, for both `install_service.ps1` and `uninstall_service.ps1`. An install from before #22 is named `AVEVA Demo McpAggregator`, and `install_service.ps1` refuses while it is there, or while anything else holds port 8100. Remove it with `.\uninstall_service.ps1 -ServicePrefix "AVEVA Demo"`, then install again.
+backends config. The service is installed as `AVEVA Agent Recon McpAggregator` on port 8100; `-ServicePrefix` changes the prefix, for both `install_service.ps1` and `uninstall_service.ps1`. To change it on every installer at once, set the machine environment variable `AGENT_RECON_SERVICE_PREFIX` (`[Environment]::SetEnvironmentVariable('AGENT_RECON_SERVICE_PREFIX', '<prefix>', 'Machine')`, then open a new PowerShell); `-ServicePrefix` still wins over it. An install from before #22 is named `AVEVA Demo McpAggregator`, and `install_service.ps1` refuses while it is there, or while anything else holds port 8100. Remove it with `.\uninstall_service.ps1 -ServicePrefix "AVEVA Demo"`, then install again.
 
 ## Claude Desktop config
 
