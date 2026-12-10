@@ -4,6 +4,7 @@ Changes that affect how mcp-aggregator is installed, configured or used. Issue a
 
 ## Unreleased
 
+- **A `builder` profile for isolated demo VMs** (#40). Pre-sales building demos with Claude Desktop need write tools, and the only outside-client profile, `presales`, is read-only. `profiles.demo-vm.example.json` adds `builder` (`graccess` and `mes`, read-write, not admin, token in `AGG_TOKEN_BUILDER`) for a VM one person owns. `profiles.example.json`, which shared machines copy, is unchanged and keeps every outside client read-only; a test now holds it to that. The README no longer says Claude Desktop has no confirmation step: it has per-tool allow/ask/block settings, but they belong to its user, so the profile is the control.
 - **`AGENT_RECON_SERVICE_PREFIX` sets the default service prefix** (#30). The `-ServicePrefix` default, `"AVEVA Agent Recon"`, was written into every installer and uninstaller across six repos, so a site with another prefix had to pass it to each one. They now read the machine environment variable `AGENT_RECON_SERVICE_PREFIX` first; unset, nothing changes, and `-ServicePrefix` still wins over it.
 
 ## 3.2.0 (2026-12-06)

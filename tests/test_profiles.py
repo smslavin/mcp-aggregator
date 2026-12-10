@@ -448,12 +448,20 @@ async def test_profile_backend_names_no_backend_has_are_warned_about(caplog):
     assert access.warn_unknown_backends(None, ["mes"]) == []
 
 
-async def test_the_example_profiles_name_only_production_backends():
-    root = Path(__file__).parent.parent
-    profiles = json.loads((root / "profiles.example.json").read_text())["profiles"]
+ROOT = Path(__file__).parent.parent
+EXAMPLES = ["profiles.example.json", "profiles.demo-vm.example.json"]
+
+
+def _example(name):
+    return json.loads((ROOT / name).read_text())
+
+
+@pytest.mark.parametrize("example", EXAMPLES)
+async def test_the_example_profiles_name_only_production_backends(example):
+    profiles = _example(example)["profiles"]
     production = {
         b["name"]
-        for b in json.loads((root / "backends.production.example.json").read_text())
+        for b in json.loads((ROOT / "backends.production.example.json").read_text())
     }
     # The docs servers' names, from aveva-docs-kg's "Serving the demo site": stdio
     # entries with machine paths, so not in the example a fresh install copies.
@@ -461,6 +469,33 @@ async def test_the_example_profiles_name_only_production_backends():
     for name, entry in profiles.items():
         if entry["backends"] != "*":
             assert set(entry["backends"]) <= production, name
+
+
+async def test_the_shared_example_gives_outside_clients_no_write_access():
+    # #40: shared machines (Azure, Skytap, MDDEMO) copy profiles.example.json.
+    # Only the site's admin profile may write there; builder lives in the
+    # demo-VM example, for a person's own isolated VM.
+    env = {
+        e["token_env"]: f"t-{n}" for n, e in _example(EXAMPLES[0])["profiles"].items()
+    }
+    for profile in access.parse_profiles(_example(EXAMPLES[0]), env).values():
+        assert profile.admin or profile.read_only, profile.name
+
+
+async def test_the_demo_vm_builder_profile_loads_read_write_without_admin():
+    env = {
+        "AGGREGATOR_AUTH_TOKEN": "site",
+        "AGG_TOKEN_BUILDER": "builder",
+        "AGG_TOKEN_DOCS": "docs",
+    }
+    tokens = access.parse_profiles(_example(EXAMPLES[1]), env)
+    builder = tokens["builder"]
+    assert builder == Profile("builder", frozenset({"graccess", "mes"}))
+    assert not builder.read_only and not builder.admin
+    policy = access.Access(tokens=tokens)
+    assert policy.refusal(builder, "graccess", "create_object", False) is None
+    assert policy.refusal(builder, "opcua", "read_node", True) is not None
+    assert policy.admin_refusal({access.SCOPE_KEY: builder}) is builder
 
 
 # --- End to end: real clients, both transports ----------------------------------

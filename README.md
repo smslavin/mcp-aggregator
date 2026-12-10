@@ -332,6 +332,20 @@ Point `AGGREGATOR_PROFILES_FILE` at a file like `profiles.example.json`:
   one token is refused (`403`) for a request with another.
 - **The log names the profile** on every tool call.
 
+### Write access for Claude Desktop: isolated demo VMs only
+
+Pre-sales building a demo with Claude Desktop (designing a galaxy, creating objects,
+setting up MES data) need write tools, and `presales` is read-only. The `site` token
+is the wrong one to hand out: it also opens the management API and every backend.
+For this, `profiles.demo-vm.example.json` adds a `builder` profile: `graccess` and
+`mes`, read-write, not admin, token in `AGG_TOKEN_BUILDER`.
+
+- **Use `builder` only on a VM that one person owns**, where a bad call costs a
+  rebuild and nothing else.
+- **Never define `builder` on a shared machine** (the Azure demo, shared Skytap
+  copies, MDDEMO). There, outside clients get read-only profiles from
+  `profiles.example.json`, and only the site's token can write.
+
 Without `AGGREGATOR_PROFILES_FILE` nothing changes: `AGGREGATOR_AUTH_TOKEN`, if set,
 is the one full-access token.
 
@@ -465,9 +479,12 @@ spaces inside `args`. Drop the `--header` pair and `env` when the aggregator has
 no token (localhost only).
 
 With [access profiles](#access-profiles), give each Claude Desktop user the token of
-the profile they should have, such as the `presales` one, never the site's: Claude
-Desktop has no confirmation step before a tool call. Its tool list then holds only
-that profile's tools.
+the profile they should have, such as the `presales` one, never the site's. Its tool
+list then holds only that profile's tools. Claude Desktop's per-tool settings (allow,
+ask, block) belong to the person using it, so they are a convenience, not a safety
+control: what a client may do is set by its token's profile here. For write access on
+an isolated demo VM, see the `builder` profile under
+[Access profiles](#write-access-for-claude-desktop-isolated-demo-vms-only).
 
 Replace `<aggregator-host>` with the IP or hostname of the machine running the aggregator
 (e.g. `192.168.80.134`). Use `localhost` if Claude Desktop and the aggregator are on the
