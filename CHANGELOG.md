@@ -2,6 +2,10 @@
 
 Changes that affect how mcp-aggregator is installed, configured or used. Issue and PR numbers refer to this repository unless another is named. Each release's notes on GitHub hold the full upgrade steps.
 
+## Unreleased
+
+- **A `builder` profile for isolated demo VMs** (#40). Pre-sales building demos with Claude Desktop need write tools, and the only outside-client profile, `presales`, is read-only. `profiles.demo-vm.example.json` adds `builder` (`graccess` and `mes`, read-write, not admin, token in `AGG_TOKEN_BUILDER`) for a VM one person owns. `profiles.example.json`, which shared machines copy, is unchanged and keeps every outside client read-only; a test now holds it to that. The README no longer says Claude Desktop has no confirmation step: it has per-tool allow/ask/block settings, but they belong to its user, so the profile is the control.
+
 ## 3.2.0 (2026-12-06)
 
 Upgrading from 3.1.0: pull and restart the service; no setting changes. `AGGREGATOR_READ_ONLY` is now read once at startup, so a change to it needs a restart, like every other setting. A backend that should get a token needs `token_env` in its backends-file entry and the variable set for the service (README, "Backends that need a token").
