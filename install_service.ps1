@@ -13,7 +13,7 @@
     the aggregator, and with it every product's tools.
 
 .PARAMETER ServicePrefix
-    The service name's prefix. Default: "AVEVA Agent Recon". An install from
+    The service name's prefix. Default: the AGENT_RECON_SERVICE_PREFIX environment variable, else "AVEVA Agent Recon". An install from
     before #22 used "AVEVA Demo": the script refuses while it is there, and
     gives the command that removes it.
 
@@ -21,7 +21,7 @@
     # Edit the Configuration block below, then:
     .\install_service.ps1
 #>
-param([string]$ServicePrefix = "AVEVA Agent Recon")
+param([string]$ServicePrefix = $(if ($env:AGENT_RECON_SERVICE_PREFIX) { $env:AGENT_RECON_SERVICE_PREFIX } else { "AVEVA Agent Recon" }))
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"

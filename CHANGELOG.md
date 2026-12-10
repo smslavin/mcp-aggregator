@@ -2,6 +2,10 @@
 
 Changes that affect how mcp-aggregator is installed, configured or used. Issue and PR numbers refer to this repository unless another is named. Each release's notes on GitHub hold the full upgrade steps.
 
+## Unreleased
+
+- **`AGENT_RECON_SERVICE_PREFIX` sets the default service prefix** (#30). The `-ServicePrefix` default, `"AVEVA Agent Recon"`, was written into every installer and uninstaller across six repos, so a site with another prefix had to pass it to each one. They now read the machine environment variable `AGENT_RECON_SERVICE_PREFIX` first; unset, nothing changes, and `-ServicePrefix` still wins over it.
+
 ## 3.2.0 (2026-12-06)
 
 Upgrading from 3.1.0: pull and restart the service; no setting changes. `AGGREGATOR_READ_ONLY` is now read once at startup, so a change to it needs a restart, like every other setting. A backend that should get a token needs `token_env` in its backends-file entry and the variable set for the service (README, "Backends that need a token").
