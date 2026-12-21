@@ -1,0 +1,9 @@
+{
+  "protected": [
+    { "path": "logs/*", "reason": "Windows service output (NSSM). Not source: change the code or install_service.ps1 instead." },
+    { "path": ".venv/*", "reason": "the virtualenv the tests and the MDDEMO service run from. Change requirements*.txt and run scripts/verify.sh --setup instead." }
+  ],
+  "tests": ["tests/*"],
+  "format": { "py": ".venv/bin/black -q" },
+  "format_skip": []
+}

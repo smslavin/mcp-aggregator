@@ -1,0 +1,10 @@
+{
+  "extraKnownMarketplaces": {
+    "dev-workflow": {
+      "source": { "source": "github", "repo": "smslavin/dev-workflow" }
+    }
+  },
+  "enabledPlugins": {
+    "dev-workflow@dev-workflow": true
+  }
+}
