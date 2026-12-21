@@ -1,6 +1,6 @@
 # Plan: Use an asynccontextmanager lifespan in build_starlette_app
 
-Issue: #45 · Status: accepted · Accepted: 2026-12-21
+Issue: #45 · Status: done · Accepted: 2026-12-21
 
 ## Intent
 `build_starlette_app` passes Starlette a bare async-generator lifespan, which
@@ -77,4 +77,4 @@ none
   answers.
 
 ## Changes during build
-(Empty when the plan is written. Add a line when implementation departs from the plan.)
+none. Built as planned in #47; the live restart on MDDEMO on 2026-12-21 logged no `StarletteDeprecationWarning`, with all six backends ready.

@@ -2,6 +2,10 @@
 
 Changes that affect how mcp-aggregator is installed, configured or used. Issue and PR numbers refer to this repository unless another is named. Each release's notes on GitHub hold the full upgrade steps.
 
+## Unreleased
+
+- **No Starlette deprecation warning at startup** (#45). The service logged a `StarletteDeprecationWarning` on every start, because its app lifespan was an async generator, a form Starlette 1.8 deprecates. It is now an `asynccontextmanager`; startup and shutdown behave as before, and a test now covers shutdown.
+
 ## 3.3.0 (2026-12-10)
 
 Upgrading from 3.2.0: pull; no restart and no setting changes (only the example profiles, docs and install scripts changed). For a pre-sales VM that one person owns, see the README's "Write access for Claude Desktop: isolated demo VMs only". Set `AGENT_RECON_SERVICE_PREFIX` only on a machine whose services use another prefix; without it nothing changes.
