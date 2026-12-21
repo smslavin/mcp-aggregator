@@ -4,3 +4,5 @@ __pycache__/
 *.log
 backends.production.json
 .pytest_cache/
+
+.claude/state/
