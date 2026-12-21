@@ -11,11 +11,13 @@ import asyncio
 import subprocess
 import sys
 import time
+import warnings
 
 import anyio
 import pytest
 from mcp.client import Client
 from starlette.applications import Starlette
+from starlette.exceptions import StarletteDeprecationWarning
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
@@ -247,3 +249,58 @@ async def test_modern_clients_hear_it_on_a_listen_stream(sse_backend):
                 event = await sub.__anext__()
         assert type(event).__name__ == "ToolsListChanged"
         assert len((await c.list_tools()).tools) == 2
+
+
+async def test_building_the_app_raises_no_starlette_deprecation():
+    # A generator lifespan is deprecated in Starlette 1.8 and goes away later;
+    # the service logged the warning on every start (#45).
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", StarletteDeprecationWarning)
+        agg.build_starlette_app(agg.build_server())
+
+
+async def _run_lifespan(app):
+    """Drive the ASGI lifespan, startup then shutdown, in this test's loop.
+
+    Not TestClient: it runs the app on a loop of its own, and _shutdown_event
+    and the pool tasks belong to this one."""
+    inbox: asyncio.Queue = asyncio.Queue()
+    sent: list[str] = []
+
+    async def send(message):
+        sent.append(message["type"])
+
+    scope = {"type": "lifespan", "asgi": {"version": "3.0"}, "state": {}}
+    task = asyncio.create_task(app(scope, inbox.get, send))
+    await inbox.put({"type": "lifespan.startup"})
+    with anyio.fail_after(5):
+        while "lifespan.startup.complete" not in sent:
+            assert not task.done(), sent
+            await asyncio.sleep(0.01)
+    await inbox.put({"type": "lifespan.shutdown"})
+    with anyio.fail_after(5):
+        await task
+    return sent
+
+
+async def test_shutdown_sets_the_event_and_awaits_pool_tasks():
+    # On shutdown the lifespan tells every pooled session to close and waits
+    # for it, so backends see a clean disconnect (#45 pins this).
+    closed = asyncio.Event()
+
+    async def pool():
+        await agg._shutdown_event.wait()
+        await asyncio.sleep(0.05)  # a session that takes a moment to close
+        closed.set()
+
+    state = agg.BackendState(
+        config={"name": "pooled", "transport": "stdio"}, source="file"
+    )
+    state.pool_task = asyncio.create_task(pool())
+    agg._states["pooled"] = state
+
+    sent = await _run_lifespan(agg.build_starlette_app(agg.build_server()))
+
+    assert sent == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+    assert agg._shutdown_event.is_set()
+    assert closed.is_set() and state.pool_task.done()

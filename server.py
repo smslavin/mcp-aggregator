@@ -1259,6 +1259,7 @@ def build_starlette_app(server: Server) -> Starlette:
             )
         return Response()
 
+    @asynccontextmanager
     async def lifespan(app):
         async with session_manager.run():
             yield
