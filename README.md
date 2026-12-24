@@ -340,10 +340,10 @@ is the wrong one to hand out: it also opens the management API and every backend
 For this, `profiles.demo-vm.example.json` adds a `builder` profile: `graccess` and
 `mes`, read-write, not admin, token in `AGG_TOKEN_BUILDER`.
 
-- **Use `builder` only on a VM that one person owns**, where a bad call costs a
-  rebuild and nothing else.
+- **Use `builder` only on a VM that one person owns** (MDDEMO is one), where a bad
+  call costs a rebuild and nothing else.
 - **Never define `builder` on a shared machine** (the Azure demo, shared Skytap
-  copies, MDDEMO). There, outside clients get read-only profiles from
+  copies). There, outside clients get read-only profiles from
   `profiles.example.json`, and only the site's token can write.
 
 Without `AGGREGATOR_PROFILES_FILE` nothing changes: `AGGREGATOR_AUTH_TOKEN`, if set,

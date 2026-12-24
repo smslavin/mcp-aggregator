@@ -472,7 +472,7 @@ async def test_the_example_profiles_name_only_production_backends(example):
 
 
 async def test_the_shared_example_gives_outside_clients_no_write_access():
-    # #40: shared machines (Azure, Skytap, MDDEMO) copy profiles.example.json.
+    # #40: shared machines (Azure, Skytap) copy profiles.example.json.
     # Only the site's admin profile may write there; builder lives in the
     # demo-VM example, for a person's own isolated VM.
     env = {
