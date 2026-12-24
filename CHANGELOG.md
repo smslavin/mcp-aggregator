@@ -4,6 +4,7 @@ Changes that affect how mcp-aggregator is installed, configured or used. Issue a
 
 ## Unreleased
 
+- **MCP Apps views pass through** (#9). A backend's `ui://` resources are listed and read under its prefix (`ui://<backend>/<rest>`), and each tool's `_meta` is forwarded with its view renamed the same way, so Claude Desktop draws a backend's views through the aggregator (first: graccess-mcp's dependency graph, smslavin/graccess-mcp#228). Profiles apply to views as to tools; reading one is a read. **Client contract:** tools now carry `_meta` when their backend sets it, and the aggregator advertises the `resources` capability. Clients that don't use either are unaffected.
 - **No Starlette deprecation warning at startup** (#45). The service logged a `StarletteDeprecationWarning` on every start, because its app lifespan was an async generator, a form Starlette 1.8 deprecates. It is now an `asynccontextmanager`; startup and shutdown behave as before, and a test now covers shutdown.
 
 ## 3.3.0 (2026-12-10)
