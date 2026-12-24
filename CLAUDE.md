@@ -38,7 +38,7 @@ file shapes) is called out in the entry.
 ## Testing
 
 `scripts/verify.sh` runs what CI runs: `black --check .`, then `pytest tests/ -v`.
-Healthy: 137 passed in about 1m40s, then `VERIFY OK`. `scripts/verify.sh --setup`
+Healthy: 149 passed in about 1m50s, then `VERIFY OK`. `scripts/verify.sh --setup`
 creates `.venv` from `requirements-dev.txt`. CI uses Python 3.12, as the
 MDDEMO and Azure installs do.
 

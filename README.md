@@ -362,6 +362,25 @@ annotation as "may write". Use it on shared or public machines where nobody
 should be able to change the galaxy through the aggregator. Clients that go
 through the aggregator (the chat UI included) become read-only as well.
 
+## MCP Apps views
+
+A backend can serve views as [MCP Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)
+(spec 2026-01-26): HTML `ui://` resources that a host such as Claude Desktop renders
+under a tool's answer, linked from the tool's `_meta.ui.resourceUri`. The aggregator
+passes them through (#9):
+
+- **Under the backend's prefix,** as tools are: `ui://<rest>` from backend `graccess` is
+  `ui://graccess/<rest>`, so `ui://graccess/dependency-graph` is listed and read as
+  `ui://graccess/graccess/dependency-graph`. Each tool's `_meta` is forwarded with its view
+  renamed the same way; the rest (`ui.visibility`, `ui.csp`) is kept.
+- **App-only tools stay listed.** A tool with `_meta.ui.visibility: ["app"]` is for its view
+  only: hosts keep it from the model, and the view calls it through the aggregator like any
+  tool, under the same profile.
+- **Profiles apply.** A client lists and reads only the views of backends its profile sees.
+  Reading a view is a read, so read-only profiles and `AGGREGATOR_READ_ONLY` allow it.
+- Only `ui://` resources are passed; other schemes and resource templates are not. Views are
+  read from the backend each time, so a rebuilt view shows without restarting the aggregator.
+
 ## Management API
 
 The aggregator exposes a runtime management API for adding and removing backends

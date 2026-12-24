@@ -163,6 +163,10 @@ class BackendState:
 
 _tool_registry: dict[str, BackendEntry] = {}
 _tool_list: list[types.Tool] = []
+# MCP Apps views (#9): the aggregator's ui:// URI -> (backend, the backend's own URI),
+# and the resources as listed, under the aggregator's URIs.
+_resource_registry: dict[str, tuple[str, str]] = {}
+_resource_list: list[types.Resource] = []
 _registry_lock = asyncio.Lock()
 _states: dict[str, BackendState] = {}  # by backend name
 _shutdown_event = asyncio.Event()
@@ -355,18 +359,82 @@ def _add(config: dict, source: str) -> BackendState:
     return state
 
 
-async def _list_tools(state: BackendState) -> list[types.Tool]:
-    """The backend's tools, over its pooled session while that is up.
+async def _list_catalogue(
+    state: BackendState,
+) -> tuple[list[types.Tool], list[types.Resource]]:
+    """The backend's tools and its ui:// resources, over its pooled session while
+    that is up.
 
     Otherwise over a connection of its own: for a stdio backend, a process
     of its own, as at startup.
     """
+
+    async def both(session: ClientSession):
+        tools = (await session.list_tools()).tools
+        return tools, await _ui_resources(state.name, session)
+
     if state.session is not None:
-        return (await state.session.list_tools()).tools
+        return await both(state.session)
     async with _client_for(state.config, timeout=10) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            return (await session.list_tools()).tools
+            return await both(session)
+
+
+# The MCP Apps views a backend serves (#9, MCP Apps spec 2026-01-26,
+# https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx).
+# Other resources aren't passed: their URIs can't be prefixed without changing what
+# a client may treat as a real location.
+_UI = "ui://"
+RESOURCES_TIMEOUT_S = 5.0
+RESOURCE_NOT_FOUND = -32002  # the MCP spec's code for an unknown resource
+
+
+def _view_uri(backend: str, uri: str) -> str:
+    """A backend's ui:// URI as the aggregator serves it: ui://<rest> -> ui://<backend>/<rest>.
+
+    Two backends serving the same URI can't collide, and _backend_uri reverses it.
+    """
+    return f"{_UI}{backend}/{uri[len(_UI):]}"
+
+
+def _backend_uri(uri: str) -> tuple[str, str] | None:
+    """The backend and its own URI for one of the aggregator's ui:// URIs, or None."""
+    if not uri.startswith(_UI):
+        return None
+    backend, sep, rest = uri[len(_UI) :].partition("/")
+    return (backend, _UI + rest) if backend and sep and rest else None
+
+
+def _forward_meta(backend: str, meta: dict | None) -> dict | None:
+    """A tool's _meta with the view it names under the aggregator's URI.
+
+    The rest (ui.visibility, ui.csp, ...) is kept: an app-only tool stays listed,
+    hosts keep it from the model, and the view calls it like any tool.
+    """
+    if not meta:
+        return meta
+    out = dict(meta)
+    ui = out.get("ui")
+    if isinstance(ui, dict) and str(ui.get("resourceUri", "")).startswith(_UI):
+        out["ui"] = {**ui, "resourceUri": _view_uri(backend, ui["resourceUri"])}
+    legacy = out.get("ui/resourceUri")  # the spec's older flat key
+    if isinstance(legacy, str) and legacy.startswith(_UI):
+        out["ui/resourceUri"] = _view_uri(backend, legacy)
+    return out
+
+
+async def _ui_resources(name: str, session: ClientSession) -> list[types.Resource]:
+    """The backend's ui:// resources: none when it serves no resources or fails to
+    list them, so a resource problem never costs a backend its tools."""
+    try:
+        with anyio.fail_after(RESOURCES_TIMEOUT_S):
+            listed = (await session.list_resources()).resources
+    except Exception as e:
+        if not (isinstance(e, MCPError) and e.code == types.METHOD_NOT_FOUND):
+            logger.warning("Resources of '%s' not listed: %s", name, _reason(e))
+        return []
+    return [r for r in listed if str(r.uri).startswith(_UI)]
 
 
 def _backend_tools(name: str) -> list[types.Tool]:
@@ -386,7 +454,7 @@ async def _discover(state: BackendState) -> int:
     state.last_attempt = time.time()
     try:
         with anyio.fail_after(DISCOVERY_TIMEOUT_S):
-            tools = await _list_tools(state)
+            tools, resources = await _list_catalogue(state)
     except Exception as e:
         state.last_attempt_s = time.monotonic() - started
         state.last_error = _reason(e)
@@ -433,9 +501,15 @@ async def _discover(state: BackendState) -> int:
                     # And the shape of structuredContent, which call
                     # results already carry through unchanged.
                     output_schema=tool.output_schema,
+                    # And the MCP Apps view it names, if any (#9).
+                    meta=_forward_meta(name, tool.meta),
                 )
             )
             registered += 1
+        for resource in resources:
+            uri = _view_uri(name, str(resource.uri))
+            _resource_registry[uri] = (name, str(resource.uri))
+            _resource_list.append(resource.model_copy(update={"uri": uri}))
         state.status, state.tools, state.last_error = "ready", registered, None
         changed = [t.model_dump() for t in _backend_tools(name)] != before
     logger.info(
@@ -555,11 +629,16 @@ async def _remove(name: str) -> int:
 
 
 def _purge_tools(name: str) -> int:
-    """Drop a backend's tools from the registry. Caller holds _registry_lock."""
+    """Drop a backend's tools, and its views, from the registry. Caller holds
+    _registry_lock. Returns how many tools went."""
     keys = {k for k, e in _tool_registry.items() if e.backend_name == name}
     for k in keys:
         del _tool_registry[k]
     _tool_list[:] = [t for t in _tool_list if t.name not in keys]
+    views = {u for u, (backend, _) in _resource_registry.items() if backend == name}
+    for u in views:
+        del _resource_registry[u]
+    _resource_list[:] = [r for r in _resource_list if str(r.uri) not in views]
     return len(keys)
 
 
@@ -971,6 +1050,79 @@ async def _handle_call_tool(
         )
 
 
+def _view_refusal(uri: str, profile: Profile) -> str | None:
+    """Why this profile may not see or read the view, or None (#9).
+
+    The tools' check, with a view counted as a read. An unknown URI gets the
+    same answer as a backend the profile can't see, so a client can't probe
+    for either.
+    """
+    entry = _resource_registry.get(uri)
+    if entry is None:
+        return f"Refused: {uri} is not available to this client (profile '{profile.name}')."
+    return _access.refusal(profile, entry[0], uri, True)
+
+
+async def _proxy_read(backend: str, uri: str) -> types.ReadResourceResult:
+    """Read a resource from its backend, over the pooled session as calls are."""
+    state = _states.get(backend)
+    if state is None:
+        raise RuntimeError(f"backend '{backend}' is gone")
+    if state.pooled:
+        if state.session is None:
+            with anyio.move_on_after(POOL_WAIT_S):
+                await state.session_ready.wait()
+        if state.session is None:
+            raise RuntimeError(
+                f"backend '{backend}' is reconnecting; try again shortly"
+            )
+        return await state.session.read_resource(uri)
+    async with _client_for(state.config, timeout=5, read_timeout=CALL_TIMEOUT_S) as (
+        read,
+        write,
+    ):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            return await session.read_resource(uri)
+
+
+async def _handle_list_resources(ctx, params) -> types.ListResourcesResult:
+    profile = _profile(ctx)
+    return types.ListResourcesResult(
+        resources=[
+            r for r in _resource_list if _view_refusal(str(r.uri), profile) is None
+        ]
+    )
+
+
+async def _handle_read_resource(
+    ctx, params: types.ReadResourceRequestParams
+) -> types.ReadResourceResult:
+    uri = str(params.uri)
+    profile = _profile(ctx)
+    refusal = _view_refusal(uri, profile)
+    if refusal:
+        logger.warning("Resource read refused — %s (profile %s)", uri, profile.name)
+        raise MCPError(RESOURCE_NOT_FOUND, refusal)
+    backend, original = _resource_registry[uri]
+    logger.info("Resource read — %s (profile %s)", uri, profile.name)
+    try:
+        result = await _proxy_read(backend, original)
+    except Exception as e:
+        reason = _reason(e)
+        logger.error(
+            "Resource read failed — %s (profile %s): %s", uri, profile.name, reason
+        )
+        raise MCPError(types.INTERNAL_ERROR, f"Backend error: {reason}") from e
+    return types.ReadResourceResult(
+        contents=[
+            c.model_copy(update={"uri": uri}) if str(c.uri) == original else c
+            for c in result.contents
+        ],
+        meta=result.meta,
+    )
+
+
 class _AggregatorServer(Server):
     """Advertises tools.listChanged to clients on the initialize handshake.
 
@@ -991,6 +1143,8 @@ def build_server() -> Server:
         "mcp-aggregator",
         on_list_tools=_handle_list_tools,
         on_call_tool=_handle_call_tool,
+        on_list_resources=_handle_list_resources,
+        on_read_resource=_handle_read_resource,
         on_subscriptions_listen=ListenHandler(_subscriptions),
     )
 

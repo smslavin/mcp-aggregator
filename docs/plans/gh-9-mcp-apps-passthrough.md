@@ -1,6 +1,6 @@
 # Plan: Pass MCP Apps views through (ui:// resources and tool _meta)
 
-Issue: #9 · Status: accepted · Accepted: 2026-12-23
+Issue: #9 · Status: done · Accepted: 2026-12-23
 
 ## Intent
 MCP Apps hosts (Claude Desktop, the site later) follow a tool's `_meta.ui.resourceUri` to a
@@ -93,3 +93,8 @@ views, keep tool access exactly as the profiles set it.
   still works with its own token.
 
 ## Changes during build
+- Added an end-to-end test over SSE with real tokens (`test_a_host_follows_a_tool_to_its_view_over_sse`):
+  the handler tests can't show `_meta` on the wire or the `resources` capability. `CLAUDE.md`'s
+  healthy count is now 149. Live on MDDEMO, turning profiles on left the site with no token
+  (`agent-chat-ui\.env` had an empty `AGGREGATOR_AUTH_TOKEN`), so every site call got 401 until
+  it was given the `site` profile's token: an install step to call out, not a code change.
