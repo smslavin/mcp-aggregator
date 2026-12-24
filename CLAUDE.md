@@ -24,8 +24,8 @@ The skills and hooks come from the `dev-workflow` plugin, which `.claude/setting
   annotation means "may write".
 - The profiles file holds no tokens, only the names of the variables that do.
 - `stdio` backends come only from the backends file, never `POST /backends`.
-- The `builder` (read-write, non-admin) profile is for single-owner demo VMs only,
-  never a shared machine (Azure demo, shared Skytap copies, MDDEMO).
+- The `builder` (read-write, non-admin) profile is for single-owner demo VMs only
+  (MDDEMO is one), never a shared machine (Azure demo, shared Skytap copies).
 - Dependencies are pinned to exact versions; `mcp` matches mqtt-mcp and opcua-mcp.
 - The aggregator knows no backend by name.
 
