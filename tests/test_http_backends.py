@@ -61,10 +61,13 @@ def _wait_for_http(port: int, timeout: float = 10.0) -> None:
 def http_backend(request):
     """Spawn tests/fixtures/http_mock_backend.py, params: "sse" | "streamable_http"
     (backends.json's spelling — translated to FastMCP's "streamable-http" CLI flag
-    below). Yields a backends.json-shaped dict. Subprocess teardown is a plain OS
+    below), optionally followed by the fixture's flags, e.g. ("sse", "--steps").
+    Yields a backends.json-shaped dict. Subprocess teardown is a plain OS
     kill, not asyncio-task cancellation, so it isn't subject to the cross-event-loop
     hazard noted in conftest.py."""
-    transport = request.param
+    transport, *flags = (
+        request.param if isinstance(request.param, tuple) else (request.param,)
+    )
     fastmcp_transport = (
         "streamable-http" if transport == "streamable_http" else transport
     )
@@ -77,6 +80,7 @@ def http_backend(request):
             fastmcp_transport,
             "--port",
             str(port),
+            *flags,
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -129,3 +133,53 @@ async def test_sse_backend_not_pooled(http_backend):
     """SSE backends still open a fresh connection per call."""
     state = await connect(http_backend)
     assert state.pool_task is None and state.session is None
+
+
+# --- progress and titles (#51) -----------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "http_backend",
+    [("sse", "--steps"), ("streamable_http", "--steps")],
+    indirect=True,
+)
+async def test_a_backends_progress_reaches_the_caller(http_backend):
+    # sse opens a connection per call; streamable_http uses the pooled session.
+    await connect(http_backend)
+    heard = []
+
+    async def progress(done, total, message):
+        heard.append((done, total, message))
+
+    result = await agg._proxy_call("httpmock__steps", {}, progress=progress)
+    assert _text(result) == "stepped"
+    assert heard == [(1, 2, "first step"), (2, 2, "second step")]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("http_backend", [("sse", "--steps")], indirect=True)
+async def test_a_client_of_the_aggregator_hears_the_backends_progress(http_backend):
+    from mcp.client import Client
+
+    await connect(http_backend)
+    heard = []
+
+    async def progress(done, total, message):
+        heard.append((done, total, message))
+
+    async with Client(agg.build_server()) as c:
+        result = await c.call_tool("httpmock__steps", {}, progress_callback=progress)
+        titles = {t.name: t.title for t in (await c.list_tools()).tools}
+    assert not result.is_error
+    assert heard == [(1, 2, "first step"), (2, 2, "second step")]
+    assert titles["httpmock__steps"] == "Stepping"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("http_backend", [("sse", "--steps")], indirect=True)
+async def test_tool_titles_are_forwarded(http_backend):
+    await connect(http_backend)
+    titles = {t.name: t.title for t in agg._tool_list}
+    assert titles["httpmock__steps"] == "Stepping"
+    assert titles["httpmock__echo"] is None
