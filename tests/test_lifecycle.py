@@ -193,7 +193,7 @@ async def test_errors_are_unwrapped():
 async def test_a_call_error_reaches_the_model_unwrapped(monkeypatch):
     agg._tool_registry["b__t"] = agg.BackendEntry("b", "t", {}, "sse")
 
-    async def fail(name, arguments):
+    async def fail(name, arguments, progress=None):
         raise ExceptionGroup(
             "unhandled errors in a TaskGroup", [ValueError("real reason")]
         )

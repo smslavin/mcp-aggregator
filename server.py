@@ -494,6 +494,8 @@ async def _discover(state: BackendState) -> int:
             _tool_list.append(
                 types.Tool(
                     name=prefixed,
+                    # Its readable name, for clients to show (#51).
+                    title=tool.title,
                     description=f"[{name}] {tool.description or ''}".strip(),
                     input_schema=tool.input_schema,
                     # Forward safety hints so clients can gate writes.
@@ -930,7 +932,11 @@ async def _notify_tools_changed() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _proxy_call(prefixed_name: str, arguments: dict) -> types.CallToolResult:
+async def _proxy_call(
+    prefixed_name: str, arguments: dict, progress=None
+) -> types.CallToolResult:
+    """Call the backend's tool. progress(done, total, message) hears the
+    backend's progress notifications (#51); None: the backend sends none."""
     entry = _tool_registry[prefixed_name]
     merged = {**entry.default_args, **arguments}
 
@@ -949,7 +955,10 @@ async def _proxy_call(prefixed_name: str, arguments: dict) -> types.CallToolResu
                 )
             try:
                 return await session.call_tool(
-                    entry.original_name, merged, read_timeout_seconds=CALL_TIMEOUT_S
+                    entry.original_name,
+                    merged,
+                    read_timeout_seconds=CALL_TIMEOUT_S,
+                    progress_callback=progress,
                 )
             except MCPError as e:
                 if e.code == types.CONNECTION_CLOSED:
@@ -983,7 +992,9 @@ async def _proxy_call(prefixed_name: str, arguments: dict) -> types.CallToolResu
     ) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            return await session.call_tool(entry.original_name, merged)
+            return await session.call_tool(
+                entry.original_name, merged, progress_callback=progress
+            )
 
 
 def _is_read_only(tool: types.Tool) -> bool:
@@ -1038,7 +1049,10 @@ async def _handle_call_tool(
         return _refused(refusal)
     logger.info("Tool call — %s (profile %s)", name, profile.name)
     try:
-        return await _proxy_call(name, arguments)
+        # The caller's progress token goes with its request: a no-op if it sent none.
+        session = getattr(ctx, "session", None)
+        progress = getattr(session, "report_progress", None)
+        return await _proxy_call(name, arguments, progress=progress)
     except Exception as e:
         reason = _reason(e)
         logger.error(

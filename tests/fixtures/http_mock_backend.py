@@ -41,6 +41,13 @@ async def grow(ctx: Context) -> str:
     return "grown"
 
 
+async def steps(ctx: Context) -> str:
+    """Report two progress notifications, then finish (mcp-aggregator#51)."""
+    await ctx.report_progress(1, 2, "first step")
+    await ctx.report_progress(2, 2, "second step")
+    return "stepped"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -54,6 +61,9 @@ if __name__ == "__main__":
         "--grow", action="store_true", help="offer grow, which adds it later"
     )
     parser.add_argument(
+        "--steps", action="store_true", help="offer steps, which reports progress"
+    )
+    parser.add_argument(
         "--token", help="refuse every request without this bearer token"
     )
     args = parser.parse_args()
@@ -61,6 +71,8 @@ if __name__ == "__main__":
         mcp.add_tool(extra)
     if args.grow:
         mcp.add_tool(grow)
+    if args.steps:
+        mcp.add_tool(steps, title="Stepping")
     if not args.token:
         mcp.run(args.transport, port=args.port)
     else:
