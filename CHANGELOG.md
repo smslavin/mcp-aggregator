@@ -2,8 +2,12 @@
 
 Changes that affect how mcp-aggregator is installed, configured or used. Issue and PR numbers refer to this repository unless another is named. Each release's notes on GitHub hold the full upgrade steps.
 
-## Unreleased
+## 3.4.0 (2027-01-01)
 
+Upgrading from 3.3.0: pull and restart the aggregator service. No setting changes.
+
+- **Backends' progress reaches the client** (#51). A backend's `notifications/progress` during a tool call now pass through to the client that made the call (pooled and one-off connections alike); before, the aggregator dropped them. Clients that send no progress token get none, as before. agent-chat-core 0.21.0 shows them in the chat while the call runs (smslavin/agent-chat-core#74).
+- **Tool titles are forwarded** (#51). Each tool's `title` in `tools/list` is the backend's, for clients to show a readable name.
 - **MCP Apps views pass through** (#9). A backend's `ui://` resources are listed and read under its prefix (`ui://<backend>/<rest>`), and each tool's `_meta` is forwarded with its view renamed the same way, so Claude Desktop draws a backend's views through the aggregator (first: graccess-mcp's dependency graph, smslavin/graccess-mcp#228). Profiles apply to views as to tools; reading one is a read. **Client contract:** tools now carry `_meta` when their backend sets it, and the aggregator advertises the `resources` capability. Clients that don't use either are unaffected.
 - **No Starlette deprecation warning at startup** (#45). The service logged a `StarletteDeprecationWarning` on every start, because its app lifespan was an async generator, a form Starlette 1.8 deprecates. It is now an `asynccontextmanager`; startup and shutdown behave as before, and a test now covers shutdown.
 
